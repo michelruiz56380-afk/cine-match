@@ -15,7 +15,7 @@ NODE_USE_ENV_PROXY=1 npm run dev
 
 Ouvrir l’adresse affichée par Vite. Ajouter `?demo` pour ouvrir le mode fictif avec un profil séparé. Pour le catalogue réel, renseigner `TMDB_ACCESS_TOKEN` dans les secrets Cloud ou dans un fichier local `.env` ignoré par Git. Utiliser uniquement le jeton d’accès en lecture. Les affiches nécessitent un accès navigateur à `image.tmdb.org`.
 
-La saisie texte accepte la dictée du clavier iPhone lorsque celle-ci est activée. Le moteur reconnaît des formulations courantes de genre, de durée et d’histoire vraie. Les goûts saisis influencent la sélection par genre. Le filtre audio strict s’appuie sur les confirmations utilisateur par film et plateforme. Les informations de disponibilité proviennent de TMDB et JustWatch et sont revérifiées pour chaque recommandation.
+Au premier accès, CinéMatch demande un film marquant, ce qui a plu dans ce film et les plateformes à utiliser. Le bouton micro utilise la reconnaissance vocale fournie par le navigateur, et les questions peuvent être lues en français. Si le navigateur ne propose pas le micro, utiliser la dictée du clavier ou la saisie texte. Le profil est consultable dans Mes goûts et nourrit le classement du soir. Le moteur reconnaît des formulations courantes de genre, de durée et d’histoire vraie. Les goûts saisis influencent la sélection par genre. Le filtre audio strict s’appuie sur les confirmations utilisateur par film et plateforme. Les informations de disponibilité proviennent de TMDB et JustWatch et sont revérifiées pour chaque recommandation.
 
 ## Vérification TMDB
 

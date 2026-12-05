@@ -1,6 +1,6 @@
 export const providers = ['Netflix', 'Prime Video', 'Disney+'] as const
 export type Provider = (typeof providers)[number]
-export type Movie = { id: number; title: string; year: number; minutes: number; genre: string; synopsis: string; provider?: Provider; platforms?: Provider[]; originalTitle?: string; poster?: string; director?: string; cast?: string[]; checkedAt?: string; reason?: string }
+export type Movie = { id: number; title: string; year: number; minutes: number; genre: string; genreIds?: number[]; synopsis: string; provider?: Provider; platforms?: Provider[]; originalTitle?: string; poster?: string; director?: string; cast?: string[]; checkedAt?: string; reason?: string }
 export type Feedback = {
   watched: 'unknown' | 'watched' | 'unwatched' | 'unsure'
   rating: 'unknown' | 'loved' | 'liked' | 'neutral' | 'disliked'
@@ -13,6 +13,8 @@ export type Profile = {
   tastes: string
   feedback: Partial<Record<number, Feedback>>
   movies?: Movie[]
+  conversationReady?: boolean
+  filmNotes?: Partial<Record<number, string>>
   audio?: Partial<Record<number, Provider[]>>
 }
 

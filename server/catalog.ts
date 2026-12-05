@@ -8,7 +8,7 @@ type TmdbMovie = {
   overview?: string
   poster_path?: string
   runtime?: number
-  genres?: { name: string }[]
+  genres?: { id: number; name: string }[]
   credits?: { cast?: { name: string }[]; crew?: { name: string; job: string }[] }
   'watch/providers'?: { results?: { FR?: { flatrate?: WatchProvider[] } } }
 }
@@ -83,7 +83,7 @@ function toMovie(item: TmdbMovie, available: Provider[] = []): Movie {
     id: item.id, title: item.title, originalTitle: item.original_title,
     year: Number(item.release_date?.slice(0, 4)) || 0,
     minutes: item.runtime ?? 0, genre: item.genres?.map(value => value.name).join(', ') ?? '',
-    synopsis: item.overview ?? '', platforms: available,
+    synopsis: item.overview ?? '', platforms: available, genreIds: item.genres?.map(value => value.id),
     poster: item.poster_path?.match(/^\/[a-zA-Z0-9._-]+$/) ? 'https://image.tmdb.org/t/p/w342' + item.poster_path : undefined,
     director: item.credits?.crew?.find(person => person.job === 'Director')?.name,
     cast: item.credits?.cast?.slice(0, 4).map(person => person.name),
@@ -111,11 +111,12 @@ export async function movieDetails(id: number) {
 }
 
 export async function recommendations(input: {
-  message: string; platforms: Provider[]; excluded: number[]; queued: number[]; strictAudio: boolean; tastes: string; confirmedAudio: Record<number, Provider[]>
+  message: string; platforms: Provider[]; excluded: number[]; queued: number[]; strictAudio: boolean; tastes: string; genreIds: number[]; confirmedAudio: Record<number, Provider[]>
 }) {
   if (!input.platforms.length || (input.strictAudio && !Object.keys(input.confirmedAudio).length)) return []
   const constraints = parseRequest(input.message)
   const profileGenre = genreRules.find(rule => rule.pattern.test(normalize(input.tastes)))
+  const affinityGenres = profileGenre?.id ?? input.genreIds.join('|')
   const map = await providerMap()
   const selectedIds = [...map].filter(([, name]) => input.platforms.includes(name)).map(([id]) => id)
   if (!selectedIds.length) throw new CatalogError(503, 'Les plateformes choisies ne sont pas disponibles chez TMDB.')
@@ -130,7 +131,7 @@ export async function recommendations(input: {
     if (!ids.length) return Promise.resolve({ results: [] })
     return tmdb<{ results: TmdbMovie[] }>('/discover/movie', {
       ...filter, with_watch_providers: ids.join('|'), sort_by: 'popularity.desc',
-      ...(!constraints.genre && profileGenre && { with_genres: profileGenre.id }),
+      ...(!constraints.genre && affinityGenres && { with_genres: affinityGenres }),
     }, true)
   }))
   const confirmedIds = Object.keys(input.confirmedAudio).map(Number)
@@ -157,7 +158,7 @@ export async function recommendations(input: {
       const movie = toMovie(item, available)
       movie.reason = queued ? 'Film dans ta liste À voir.' : constraints.trueStory
         ? 'Repéré par TMDB dans les films inspirés de faits réels.'
-        : constraints.genre ? 'Correspond à ta demande de genre.' : profileGenre ? 'Correspond à un genre que tu apprécies.' : 'Disponible sur une de tes plateformes.'
+        : constraints.genre ? 'Correspond à ta demande de genre.' : affinityGenres && discovered ? 'Correspond à un genre que tu apprécies.' : 'Disponible sur une de tes plateformes.'
       return movie
     }))
     for (const item of batch) if (item && results.length < 3) results.push(item)

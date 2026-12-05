@@ -15,11 +15,15 @@ export function recommendMovies(request: string, profile: Profile, excluded: num
   const blocked = feedback.filter(([, value]) => value?.watched === 'watched' || value?.intent === 'rejected')
     .map(([id]) => Number(id))
   const queued = feedback.filter(([, value]) => value?.intent === 'queued').map(([id]) => Number(id))
+  const liked = profile.movies?.filter(movie => ['loved', 'liked'].includes(profile.feedback[movie.id]?.rating ?? ''))
+    .reverse() ?? []
+  const notes = liked.map(movie => profile.filmNotes?.[movie.id]).filter(Boolean)
+  const genreIds = [...new Set(liked.flatMap(movie => movie.genreIds ?? []))].slice(0, 5)
   return catalogRequest<Movie[]>('recommend', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      message: request, platforms: profile.providers, tastes: profile.tastes, strictAudio: profile.strictAudio,
+      message: request, platforms: profile.providers, tastes: [profile.tastes, ...notes].join(' ').slice(0, 1000), genreIds, strictAudio: profile.strictAudio,
       confirmedAudio: Object.fromEntries(Object.entries(profile.audio ?? {}).filter(([, values]) => values?.length).slice(-100)),
       excluded: [...new Set([...excluded, ...blocked])], queued: queued.slice(0, 100),
     }),

@@ -7,6 +7,9 @@ import './style.css'
 import { demoMovies } from './demo'
 import { catalogRequest, recommendMovies } from './catalog'
 import { CatalogAccess } from './access'
+import { Conversation } from './conversation'
+import { Microphone } from './microphone'
+import { speakFrench } from './voice'
 import { defaultFeedback, defaultProfile, isDemo, profileKey, providers, readProfile, selectDemo, setFeedback, type Feedback, type Movie } from './profile'
 
 const sections = [
@@ -23,10 +26,7 @@ function App() {
   const [section, setSection] = useState(0)
   const [input, setInput] = useState('')
   const [search, setSearch] = useState('')
-  const [learning, setLearning] = useState(false)
-  const [titleQuery, setTitleQuery] = useState('')
-  const [matches, setMatches] = useState<Movie[]>([])
-  const [learningMovie, setLearningMovie] = useState<Movie | null>(null)
+  const [learning, setLearning] = useState(!profile.conversationReady)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [session, setSession] = useState<{ request: string; results: Movie[]; excluded: number[] } | null>(null)
@@ -52,7 +52,7 @@ function App() {
     }
   }
 
-  function recommend(request: string, excluded: number[] = []) {
+  function recommend(request: string, excluded: number[] = [], oral = false) {
     const cleanRequest = request.trim()
     if (!cleanRequest || busy) return
     void run(async () => {
@@ -60,18 +60,8 @@ function App() {
         : await recommendMovies(cleanRequest, profile, excluded)
       setSession({ request: cleanRequest, results, excluded: [...excluded, ...results.map(movie => movie.id)] })
       setInput('')
-    })
-  }
-
-  function findTitle() {
-    const query = titleQuery.trim()
-    if (busy || query.length < 2) return
-    setLearningMovie(null)
-    void run(async () => {
-      const found = isDemo ? demoMovies.filter(movie => movie.title.toLocaleLowerCase('fr').includes(query.toLocaleLowerCase('fr')))
-        : await catalogRequest<Movie[]>('movies/search?q=' + encodeURIComponent(query))
-      setMatches(found)
-      if (!found.length) setError('Aucun film trouvé. Essaie un autre titre.')
+      if (oral) speakFrench(results.length ? 'Pour ce soir, je te propose ' + results.map(movie => movie.title).join(', ') + '.'
+        : 'Je n’ai pas trouvé de proposition vérifiable. Essaie une envie un peu plus large.')
     })
   }
 
@@ -153,10 +143,13 @@ function App() {
       {busy && <p role="status">Recherche en cours…</p>}
       {error && <p role="alert">{error}</p>}
       {storageError && <p role="alert">La sauvegarde locale est indisponible sur ce navigateur.</p>}
-      {section === 0 && <>
+      {section === 0 && learning && <Conversation profile={profile} setProfile={updateProfile} onTonight={() => setLearning(false)} />}
+      {section === 0 && !learning && <>
         {!session && <div className="intro"><p className="eyebrow">TA SÉANCE PRIVÉE</p><h1>On regarde quoi ce soir ?</h1>
-          <p>Moins de recherche. Plus de cinéma.</p>{platformSettings()}</div>}
+          <p>Moins de recherche. Plus de cinéma.</p>{platformSettings()}<button onClick={() => setLearning(true)}>Parler de mes goûts</button></div>}
         {session && <><button onClick={() => setSession(null)}>Retour</button><h1>Ta séance du soir</h1></>}
+        <div className="voice-controls"><Microphone disabled={busy} label="Dire mon envie au micro"
+          onAnswer={value => recommend(value, [], true)} /></div>
         <form onSubmit={event => { event.preventDefault(); recommend(input) }}>
           <label htmlFor="request">Parle-moi de ton envie</label>
           <div className="entry"><input id="request" value={input} onChange={event => setInput(event.target.value)} maxLength={500} placeholder="Une histoire vraie, moins de 2 h…" />
@@ -181,25 +174,22 @@ function App() {
       </>}
       {section === 3 && <><h1>Ton ADN cinéma</h1><label htmlFor="tastes">Mes goûts</label>
         <textarea maxLength={1000} id="tastes" value={profile.tastes} onChange={event => updateProfile(current => ({ ...current, tastes: event.target.value }))} />
-        <button aria-expanded={learning} onClick={() => { setLearning(!learning); setError('') }}>Affiner mes goûts</button>
-        {learning && <section aria-label="Apprentissage des goûts">
-          <h2>Quel film t’a marqué ?</h2>
-          <form onSubmit={event => { event.preventDefault(); findTitle() }}>
-            <label htmlFor="title-query">Titre du film</label>
-            <div className="entry"><input id="title-query" value={titleQuery} maxLength={120}
-              onChange={event => setTitleQuery(event.target.value)} />
-              <button disabled={busy || titleQuery.trim().length < 2}>Rechercher</button></div>
-          </form>
-          <div className="controls">{matches.map(movie => <button key={movie.id} disabled={busy}
-            onClick={() => void run(async () => {
-              setLearningMovie(isDemo ? movie : await catalogRequest<Movie>('movies/' + movie.id))
-            })}>{movie.title}{movie.year ? ' (' + movie.year + ')' : ''}</button>)}</div>
-          {learningMovie && <>{card(learningMovie, true)}<p>Qu’as-tu aimé ? Ajoute-le à tes goûts ci-dessus.</p></>}
+        <button onClick={() => { setLearning(true); setSession(null); setSection(0); setError('') }}>Affiner mes goûts avec CinéMatch</button>
+        {!!profile.filmNotes && <section aria-label="Ce que tu as aimé">
+          <h2>Ce que tu as aimé dans tes films</h2>
+          {savedMovies.filter(movie => profile.filmNotes?.[movie.id]).map(movie => <div key={movie.id}>
+            <label htmlFor={'film-note-' + movie.id}>{movie.title}</label>
+            <textarea id={'film-note-' + movie.id} maxLength={300} value={profile.filmNotes?.[movie.id]}
+              onChange={event => {
+                const value = event.target.value
+                updateProfile(current => ({ ...current, filmNotes: { ...current.filmNotes, [movie.id]: value } }))
+              }} />
+          </div>)}
         </section>}
         {platformSettings()}
         <label className="check"><input type="checkbox" checked={profile.strictAudio}
           onChange={event => updateProfile(current => ({ ...current, strictAudio: event.target.checked }))} /> Audio français confirmé uniquement</label>
-        <button onClick={() => { if (window.confirm('Effacer tes préférences et tes films sur cet appareil ?')) { updateProfile(defaultProfile); setSession(null) } }}>Effacer mes données</button>
+        <button onClick={() => { if (window.confirm('Effacer tes préférences et tes films sur cet appareil ?')) { updateProfile(defaultProfile); setSession(null); setLearning(true); setSection(0) } }}>Effacer mes données</button>
         <p>Données cinéma par <a href="https://www.themoviedb.org/">TMDB</a>. Disponibilités fournies par <a href="https://www.justwatch.com/fr">JustWatch</a>.</p>
         <p>Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</p>
         {!isDemo && import.meta.env.PROD && <button onClick={() => void run(async () => {

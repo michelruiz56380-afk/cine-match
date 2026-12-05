@@ -85,6 +85,7 @@ export async function catalogApi(request: Request, requireAuth = true): Promise<
       return json(await recommendations({
         message: input.message,
         tastes: input.tastes,
+        genreIds: cleanIds(input.genreIds ?? [], 5),
         strictAudio: input.strictAudio,
         confirmedAudio: audio,
         platforms: [...new Set<Provider>(input.platforms)],

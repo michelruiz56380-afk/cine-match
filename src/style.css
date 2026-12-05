@@ -45,3 +45,9 @@ nav { position: fixed; inset: auto 0 0; display: grid; grid-template-columns: re
 nav button { display: grid; place-items: center; gap: .25rem; padding: .25rem; font-size: .75rem; }
 img.poster { width: 100%; object-fit: cover; }
 a { color: var(--gold); text-decoration: underline; }
+.conversation h1 { margin-bottom: 1rem; }
+.dialogue { max-height: 48vh; overflow-y: auto; margin: .75rem 0 1rem; }
+.reply { width: fit-content; max-width: 90%; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: #f4f1eb; overflow-wrap: anywhere; }
+.voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
+.voice-controls button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
+button.mic { border-radius: 50%; width: 68px; height: 68px; }
