@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { providers, verdicts, type ConversationView, type Mode, type Profile, type Provider } from '../src/types.ts'
 import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
-import { AppError } from './tmdb.ts'
+import { AppError, providerIds } from './tmdb.ts'
 import { loadConversation, loadProfile, monthUsage, saveConversation, saveProfile, type Conversation, type KeyValue } from './store.ts'
 import { addUserMessage, advance, agentConfigured, applyVerdict, costOf, monthlyCap, newConversation, type Client } from './agent.ts'
 import { seedProfile } from './seed.ts'
@@ -51,7 +51,11 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     if (route === 'health' && request.method === 'GET') {
       // Says which server variables are present (never their values), to diagnose a deployment before signing in.
       const secret = process.env.CINEMATCH_ACCESS_SECRET ?? ''
+      // A real but cheap TMDB call proves that the token is accepted.
+      const catalog = process.env.TMDB_ACCESS_TOKEN
+        ? await providerIds().then(map => map.size ? 'ok' : 'aucune plateforme trouvée', (error: Error) => error.message) : 'absent'
       return json({
+        catalog,
         tmdb: !!process.env.TMDB_ACCESS_TOKEN, anthropic: agentConfigured(),
         password: secret.length >= 24 ? 'ok' : secret ? 'trop court' : 'absent',
       })
