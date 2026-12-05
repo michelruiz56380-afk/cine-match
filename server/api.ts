@@ -48,6 +48,14 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   const url = new URL(request.url)
   const route = url.pathname.replace(/^\/api\//, '')
   try {
+    if (route === 'health' && request.method === 'GET') {
+      // Says which server variables are present (never their values), to diagnose a deployment before signing in.
+      const secret = process.env.CINEMATCH_ACCESS_SECRET ?? ''
+      return json({
+        tmdb: !!process.env.TMDB_ACCESS_TOKEN, anthropic: agentConfigured(),
+        password: secret.length >= 24 ? 'ok' : secret ? 'trop court' : 'absent',
+      })
+    }
     if (requireAuth) {
       const secret = process.env.CINEMATCH_ACCESS_SECRET
       if (!secret || secret.length < 24) throw new AppError(503, 'Le mot de passe d’accès (CINEMATCH_ACCESS_SECRET) doit être configuré sur Netlify.')
