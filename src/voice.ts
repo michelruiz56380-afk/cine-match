@@ -16,10 +16,19 @@ export function speechRecognition() {
   return browser.SpeechRecognition ?? browser.webkitSpeechRecognition
 }
 
-export function speakFrench(text: string) {
-  if (!('speechSynthesis' in window)) return
+export function speakFrench(text: string, onFinished?: () => void) {
+  if (!('speechSynthesis' in window)) {
+    onFinished?.()
+    return
+  }
   window.speechSynthesis.cancel()
   const utterance = new SpeechSynthesisUtterance(text)
   utterance.lang = 'fr-FR'
+  const finish = () => {
+    utterance.onend = utterance.onerror = null
+    onFinished?.()
+  }
+  utterance.onend = finish
+  utterance.onerror = finish
   window.speechSynthesis.speak(utterance)
 }
