@@ -23,6 +23,8 @@ export function Conversation({ profile, setProfile, onTonight }: {
   const [fallback, setFallback] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
   const voice = useVoiceDialogue(text => answer(text))
+  const listening = voice.phase === 'listening'
+  const draft = [voice.transcript.confirmed, voice.transcript.interim].filter(Boolean).join(' ')
   const voiceActive = voice.phase !== 'off' && voice.phase !== 'paused'
   const tastes = profile.conversationTastes ?? emptyTastes
 
@@ -37,7 +39,7 @@ export function Conversation({ profile, setProfile, onTonight }: {
 
   useEffect(() => {
     if (messages.length > 1) bottom.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [messages.length])
+  }, [messages.length, draft])
 
   function finish() {
     voice.stop()
@@ -92,12 +94,19 @@ export function Conversation({ profile, setProfile, onTonight }: {
     {!agent && <p>Mode guidé · modèle IA non connecté</p>}
     <div className="dialogue" role="log" aria-live="polite">
       {messages.map((message, index) => <p key={index} className={message.speaker === 'you' ? 'request' : 'reply'}>{message.text}</p>)}
+      {listening && draft && <div className="request live-transcript" aria-label="Transcription en direct" aria-live="off">
+        {voice.transcript.confirmed}{voice.transcript.confirmed && voice.transcript.interim ? ' ' : ''}
+        <span>{voice.transcript.interim}</span>
+      </div>}
       <div ref={bottom} />
     </div>
     <div className="voice-controls">
       {voice.available && <>
         <button className="primary" type="button" disabled={busy && !voiceActive} onClick={() => {
-          if (voiceActive) voice.stop()
+          if (voiceActive) {
+            if (listening && draft) setInput(draft.slice(0, 1100))
+            voice.stop()
+          }
           else if (voice.phase === 'paused') voice.resume()
           else voice.start(question)
         }}>
@@ -105,7 +114,12 @@ export function Conversation({ profile, setProfile, onTonight }: {
           {voiceActive ? 'Mettre en pause' : voice.phase === 'paused' ? 'Reprendre au micro' : 'Parler avec CinéMatch'}
         </button>
         {voice.phase === 'speaking' && <p role="status">CinéMatch te parle…</p>}
-        {voice.phase === 'listening' && <p role="status">Je t’écoute, prends ton temps…</p>}
+        {listening && <>
+          <p className="mic-status" role="status"><span className={voice.speaking ? 'mic-dot is-speaking' : 'mic-dot'} aria-hidden="true" />
+            {voice.finishing ? 'Envoi en cours…' : voice.speaking ? 'Parole détectée' : 'Micro ouvert'}
+          </p>
+          <button type="button" disabled={!draft || voice.finishing} onClick={voice.finish}>J’ai fini</button>
+        </>}
         {voice.notice && <p role="status">{voice.notice}</p>}
       </>}
     </div>

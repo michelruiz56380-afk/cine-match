@@ -5,6 +5,8 @@ type Recognition = {
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
+  onspeechstart?: (() => void) | null
+  onspeechend?: (() => void) | null
   start(): void
   stop(): void
   abort(): void

@@ -51,3 +51,15 @@ a { color: var(--gold); text-decoration: underline; }
 .voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
 .voice-controls button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
 button.mic { border-radius: 50%; width: 68px; height: 68px; }
+.live-transcript { border: 1px solid var(--gold); color: #f4f1eb; }
+.live-transcript span { color: #d2c8b7; }
+.mic-status { display: inline-flex; align-items: center; gap: .55rem; }
+.mic-dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--gold); flex: none; }
+.mic-dot.is-speaking { animation: voice-pulse .9s ease-in-out infinite alternate; }
+@keyframes voice-pulse {
+  from { box-shadow: 0 0 0 0 #d6b47640; }
+  to { box-shadow: 0 0 0 .35rem #d6b47640; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-dot.is-speaking { animation: none; }
+}
