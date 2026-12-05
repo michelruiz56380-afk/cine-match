@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { catalogApi } from './api.ts'
+import { handle } from './api.ts'
+import { memoryStore } from './store.ts'
+
+const store = memoryStore()
+const catalogApi = (request: Request) => handle(request, { store })
 
 const origin = 'https://cinematch.example'
 const secret = 'local-session-test-secret-1234'
 const session = origin + '/api/session'
-const recommend = origin + '/api/recommend'
+const state = origin + '/api/state'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -26,7 +30,7 @@ describe('session de production', () => {
     expect((await signIn(secret, true, 'https://other.example')).status).toBe(403)
   })
 
-  it('protège le cookie, autorise le catalogue et expire après 30 jours', async () => {
+  it('protège le cookie, autorise le profil et expire après 30 jours', async () => {
     vi.stubEnv('CINEMATCH_ACCESS_SECRET', secret)
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-05T12:00:00Z'))
@@ -35,12 +39,7 @@ describe('session de production', () => {
     const cookie = response.headers.get('set-cookie')!
     expect(cookie).toContain('Secure; HttpOnly; SameSite=Strict; Max-Age=2592000')
     const credential = cookie.split(';')[0]
-    const payload = { message: 'polar', strictAudio: true, tastes: '', platforms: ['Netflix'], excluded: [], queued: [] }
-    const send = (value: string) => catalogApi(new Request(recommend, {
-      method: 'POST',
-      headers: { Cookie: value, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }))
+    const send = (value: string) => catalogApi(new Request(state, { headers: { Cookie: value } }))
     expect((await send(credential)).status).toBe(200)
     expect((await send(credential + 'x')).status).toBe(401)
     vi.setSystemTime(new Date('2027-01-04T12:00:00Z'))
