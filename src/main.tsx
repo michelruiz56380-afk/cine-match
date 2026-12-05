@@ -6,6 +6,7 @@ import '@fontsource/manrope/700.css'
 import './style.css'
 import { demoMovies } from './demo'
 import { catalogRequest, recommendMovies } from './catalog'
+import { CatalogAccess } from './access'
 import { defaultFeedback, defaultProfile, isDemo, profileKey, providers, readProfile, selectDemo, setFeedback, type Feedback, type Movie } from './profile'
 
 const sections = [
@@ -201,6 +202,10 @@ function App() {
         <button onClick={() => { if (window.confirm('Effacer tes préférences et tes films sur cet appareil ?')) { updateProfile(defaultProfile); setSession(null) } }}>Effacer mes données</button>
         <p>Données cinéma par <a href="https://www.themoviedb.org/">TMDB</a>. Disponibilités fournies par <a href="https://www.justwatch.com/fr">JustWatch</a>.</p>
         <p>Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</p>
+        {!isDemo && import.meta.env.PROD && <button onClick={() => void run(async () => {
+          await catalogRequest('session', { method: 'DELETE' })
+          window.dispatchEvent(new Event('cinematch:session-expired'))
+        })}>Se déconnecter</button>}
         <p><a href={isDemo ? '/' : '/?demo'}>{isDemo ? 'Ouvrir le catalogue réel' : 'Ouvrir la démonstration'}</a></p>
       </>}
     </main>
@@ -211,4 +216,4 @@ function App() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(isDemo ? <App /> : <CatalogAccess><App /></CatalogAccess>)

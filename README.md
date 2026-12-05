@@ -27,6 +27,6 @@ Si le jeton est dans `.env`, utiliser `node --env-file=.env scripts/tmdb-preflig
 
 ## Déploiement privé Netlify
 
-Déployer après autorisation et vérification de la protection du site par le mécanisme d’accès retenu sur Netlify. Configurer les secrets de fonctions `TMDB_ACCESS_TOKEN` et `CINEMATCH_ACCESS_SECRET` (au moins 24 caractères aléatoires). Pour ouvrir une session API, visiter le chemin `/api/movies/search?q=Interstellar` sur le site en HTTPS. Le navigateur demande l’identifiant `cinematch` et le secret d’accès. Ouvrir ensuite l’accueil dans le même navigateur. Les routes API actives en production vérifient l’accès et limitent les appels. Le serveur Vite de développement sert au test local uniquement.
+Déployer après autorisation et vérification de la protection du site par le mécanisme d’accès retenu sur Netlify. Configurer les secrets de fonctions `TMDB_ACCESS_TOKEN` et `CINEMATCH_ACCESS_SECRET` (au moins 24 caractères aléatoires). Ouvrir l’accueil en HTTPS et saisir le secret comme mot de passe. L’option « Se souvenir de moi pendant 30 jours » enregistre un cookie de session signé propre au navigateur. Les routes API actives en production vérifient l’accès et limitent les appels. Le serveur Vite de développement sert au test local uniquement.
 
 Restent à vérifier sur l’hébergement choisi : protection du site statique, quota et contrôle d’accès hors développement. Les essais Safari sur iPhone et l’évaluation sur dix soirées nécessitent un appareil et les abonnements réels.

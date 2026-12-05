@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto'
+import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
 import { CatalogError, movieDetails, recommendations, searchMovies } from './catalog.ts'
 import { providers, type Provider } from '../src/profile.ts'
 
@@ -7,12 +7,6 @@ let allowance = { start: 0, count: 0 }
 
 function json(value: unknown, status = 200, headers?: Record<string, string>) {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
-}
-
-function secureEquals(input: string, expected: string) {
-  const given = Buffer.from(input)
-  const wanted = Buffer.from(expected)
-  return given.length === wanted.length && timingSafeEqual(given, wanted)
 }
 
 function cleanIds(value: unknown, max: number) {
@@ -24,12 +18,36 @@ function cleanIds(value: unknown, max: number) {
 export async function catalogApi(request: Request, requireAuth = true): Promise<Response> {
   const url = new URL(request.url)
   try {
+    const sessionRoute = url.pathname === '/api/session'
+    if (sessionRoute && !requireAuth) return json({ authenticated: true })
     if (requireAuth) {
       const secret = process.env.CINEMATCH_ACCESS_SECRET
-      if (!secret || secret.length < 24) throw new CatalogError(503, 'L’accès privé doit être configuré sur le serveur.')
+      if (!secret || secret.length < 24) throw new CatalogError(503, 'L’accès au catalogue doit être configuré sur Netlify.')
+      const authenticated = validSession(request, secret)
+      if (sessionRoute) {
+        if (request.method === 'GET') return json({ authenticated })
+        if (request.headers.get('origin') !== url.origin)
+          throw new CatalogError(403, 'Origine de connexion invalide.')
+        if (request.method === 'DELETE') {
+          return json({ authenticated: false }, 200, { 'Set-Cookie': clearSessionCookie() })
+        }
+        if (request.method === 'POST') {
+          if (request.headers.get('content-type')?.split(';')[0] !== 'application/json')
+            throw new CatalogError(415, 'La demande doit être envoyée en JSON.')
+          const raw = await request.text()
+          if (raw.length > 2000) throw new CatalogError(413, 'La demande est trop longue.')
+          let input
+          try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
+          if (typeof input?.password !== 'string' || typeof input.remember !== 'boolean')
+            throw new CatalogError(400, 'Demande de connexion invalide.')
+          if (!secureEquals(input.password, secret)) throw new CatalogError(401, 'Mot de passe incorrect.')
+          return json({ authenticated: true }, 200, { 'Set-Cookie': sessionCookie(secret, input.remember) })
+        }
+        return json({ message: 'Méthode indisponible.' }, 405)
+      }
       const expected = 'Basic ' + Buffer.from('cinematch:' + secret).toString('base64')
-      if (!secureEquals(request.headers.get('authorization') ?? '', expected)) {
-        return json({ message: 'Identifiants requis.' }, 401, { 'WWW-Authenticate': 'Basic realm="CineMatch", charset="UTF-8"' })
+      if (!authenticated && !secureEquals(request.headers.get('authorization') ?? '', expected)) {
+        return json({ message: 'Connecte-toi pour accéder au catalogue.' }, 401)
       }
     }
     const now = Date.now()

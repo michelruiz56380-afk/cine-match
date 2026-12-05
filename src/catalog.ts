@@ -3,6 +3,7 @@ import type { Movie, Profile } from './profile'
 export async function catalogRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch('/api/' + path, { ...options, signal: AbortSignal.timeout(25000) })
   if (!response.ok) {
+    if (response.status === 401 && path !== 'session') window.dispatchEvent(new Event('cinematch:session-expired'))
     const error = await response.json().catch(() => null)
     throw new Error(error?.message ?? 'Impossible de joindre le catalogue.')
   }
