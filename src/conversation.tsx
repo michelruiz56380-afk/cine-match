@@ -19,8 +19,9 @@ export function Conversation({ profile, setProfile, onTonight }: {
   const [messages, setMessages] = useState<Message[]>([{ speaker: 'assistant', text: opening }])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [agent, setAgent] = useState(false)
-  const [fallback, setFallback] = useState(false)
+  const [agent, setAgent] = useState<boolean | null>(isDemo ? false : null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState('')
   const bottom = useRef<HTMLDivElement>(null)
   const voice = useVoiceDialogue(text => answer(text))
   const listening = voice.phase === 'listening'
@@ -33,13 +34,18 @@ export function Conversation({ profile, setProfile, onTonight }: {
     let mounted = true
     void catalogRequest<{ available: boolean }>('tastes')
       .then(result => { if (mounted) setAgent(result.available) })
-      .catch(() => {})
+      .catch(() => {
+        if (mounted) {
+          setAgent(false)
+          setError('Impossible de vérifier la connexion au modèle IA.')
+        }
+      })
     return () => { mounted = false }
   }, [])
 
   useEffect(() => {
     if (messages.length > 1) bottom.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [messages.length, draft])
+  }, [messages.length, draft, pending])
 
   function finish() {
     voice.stop()
@@ -57,23 +63,28 @@ export function Conversation({ profile, setProfile, onTonight }: {
       return
     }
     const history: Message[] = [...messages, { speaker: 'you', text }]
-    setMessages(history)
     setInput('')
+    setPending(text)
     setBusy(true)
-    setFallback(false)
+    setError('')
     let turn: TasteTurn
     try {
-      turn = agent ? await catalogRequest<TasteTurn>('tastes', {
+      turn = !isDemo ? await catalogRequest<TasteTurn>('tastes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ history: history.slice(-6), profile: tastes }),
       }) : localTasteTurn(tastes, text)
-    } catch {
-      turn = localTasteTurn(tastes, text)
-      setFallback(true)
-    } finally { setBusy(false) }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'La réponse IA a échoué.')
+      setInput(text)
+      voice.stop()
+      return
+    } finally {
+      setBusy(false)
+      setPending('')
+    }
     setProfile(current => ({ ...current, conversationTastes: turn.profile }))
-    setMessages(current => [...current, { speaker: 'assistant', text: turn.reply }])
+    setMessages([...history, { speaker: 'assistant', text: turn.reply }])
     voice.speak(turn.reply)
   }
 
@@ -91,9 +102,11 @@ export function Conversation({ profile, setProfile, onTonight }: {
 
   return <section className="conversation" aria-label="Conversation sur tes goûts">
     <h1>Parle-moi de cinéma</h1>
-    {!agent && <p>Mode guidé · modèle IA non connecté</p>}
+    {isDemo && <p>Mode démonstration · profil guidé</p>}
+    {!isDemo && agent === false && <p>Le modèle IA est indisponible pour le moment.</p>}
     <div className="dialogue" role="log" aria-live="polite">
       {messages.map((message, index) => <p key={index} className={message.speaker === 'you' ? 'request' : 'reply'}>{message.text}</p>)}
+      {pending && <p className="request">{pending}</p>}
       {listening && draft && <div className="request live-transcript" aria-label="Transcription en direct" aria-live="off">
         {voice.transcript.confirmed}{voice.transcript.confirmed && voice.transcript.interim ? ' ' : ''}
         <span>{voice.transcript.interim}</span>
@@ -124,14 +137,14 @@ export function Conversation({ profile, setProfile, onTonight }: {
       </>}
     </div>
     {busy && <p role="status">Je rassemble ce que tu m’as dit…</p>}
-    {fallback && <p role="status">Le modèle est indisponible. Ce résumé a été produit en mode guidé.</p>}
+    {error && <p role="alert">{error}</p>}
     <form onSubmit={event => {
       event.preventDefault()
       if (voiceActive) voice.stop()
       void answer(input)
     }}>
       <label htmlFor="conversation-reply">{voice.available ? 'Ou écris ce que tu aimes' : 'Dictée du clavier ou réponse écrite'}</label>
-      <div className="entry"><textarea id="conversation-reply" value={input} maxLength={1100}
+      <div className="entry"><textarea id="conversation-reply" value={input} maxLength={1100} disabled={busy}
         onChange={event => setInput(event.target.value)} />
         <button type="submit" className="primary" aria-label="Envoyer ma réponse" disabled={busy || !input.trim()}><Send size={20} /></button></div>
     </form>
