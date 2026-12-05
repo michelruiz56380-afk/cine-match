@@ -1,0 +1,32 @@
+# CinéMatch
+
+Prototype personnel de recommandation de films inclus dans Netflix, Prime Video ou Disney+ en France. Le moteur utilise des filtres déterministes. Le profil, les confirmations audio et les listes restent dans le navigateur courant.
+
+## Lancer le prototype
+
+Avec Node.js 24 et npm, depuis le dépôt :
+
+```sh
+npm ci
+npm test
+npm run build
+NODE_USE_ENV_PROXY=1 npm run dev
+```
+
+Ouvrir l’adresse affichée par Vite. Ajouter `?demo` pour ouvrir le mode fictif avec un profil séparé. Pour le catalogue réel, renseigner `TMDB_ACCESS_TOKEN` dans les secrets Cloud ou dans un fichier local `.env` ignoré par Git. Utiliser uniquement le jeton d’accès en lecture. Les affiches nécessitent un accès navigateur à `image.tmdb.org`.
+
+La saisie texte accepte la dictée du clavier iPhone lorsque celle-ci est activée. Le moteur reconnaît des formulations courantes de genre, de durée et d’histoire vraie. Les goûts saisis influencent la sélection par genre. Le filtre audio strict s’appuie sur les confirmations utilisateur par film et plateforme. Les informations de disponibilité proviennent de TMDB et JustWatch et sont revérifiées pour chaque recommandation.
+
+## Vérification TMDB
+
+```sh
+NODE_USE_ENV_PROXY=1 npm run preflight:tmdb
+```
+
+Si le jeton est dans `.env`, utiliser `node --env-file=.env scripts/tmdb-preflight.mjs`.
+
+## Déploiement privé Netlify
+
+Déployer après autorisation et vérification de la protection du site par le mécanisme d’accès retenu sur Netlify. Configurer les secrets de fonctions `TMDB_ACCESS_TOKEN` et `CINEMATCH_ACCESS_SECRET` (au moins 24 caractères aléatoires). Pour ouvrir une session API, visiter le chemin `/api/movies/search?q=Interstellar` sur le site en HTTPS. Le navigateur demande l’identifiant `cinematch` et le secret d’accès. Ouvrir ensuite l’accueil dans le même navigateur. Les routes API actives en production vérifient l’accès et limitent les appels. Le serveur Vite de développement sert au test local uniquement.
+
+Restent à vérifier sur l’hébergement choisi : protection du site statique, quota et contrôle d’accès hors développement. Les essais Safari sur iPhone et l’évaluation sur dix soirées nécessitent un appareil et les abonnements réels.
