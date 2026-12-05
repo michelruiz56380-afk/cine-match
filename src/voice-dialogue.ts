@@ -11,12 +11,14 @@ export function useVoiceDialogue(onAnswer: (text: string) => Promise<void>) {
   const generation = useRef(0)
   const recognition = useRef<Recognition | null>(null)
   const answer = useRef(onAnswer)
+  const silence = useRef<ReturnType<typeof setTimeout> | null>(null)
   const Recognition = speechRecognition()
 
   useEffect(() => { answer.current = onAnswer }, [onAnswer])
   useEffect(() => () => {
     active.current = false
     generation.current++
+    if (silence.current) clearTimeout(silence.current)
     recognition.current?.abort()
     window.speechSynthesis?.cancel()
   }, [])
@@ -34,8 +36,19 @@ export function useVoiceDialogue(onAnswer: (text: string) => Promise<void>) {
     recognition.current = mic
     let transcript = ''
     mic.lang = 'fr-FR'
+    mic.continuous = true
+    mic.interimResults = true
     mic.onresult = event => {
-      if (turn === generation.current) transcript = event.results[0]?.[0]?.transcript?.trim() ?? ''
+      if (turn !== generation.current) return
+      const results = Array.from(event.results)
+      const final = results.filter(result => result.isFinal !== false)
+      transcript = final.map(result => result[0]?.transcript ?? '').join(' ').trim()
+      if (silence.current) clearTimeout(silence.current)
+      if (transcript && final.length === results.length) {
+        silence.current = setTimeout(() => {
+          if (turn === generation.current && active.current) mic.stop()
+        }, 3800)
+      }
     }
     mic.onerror = event => {
       if (turn !== generation.current) return
@@ -44,6 +57,7 @@ export function useVoiceDialogue(onAnswer: (text: string) => Promise<void>) {
         : 'Je n’ai pas entendu ta réponse. Touche Reprendre pour continuer.')
     }
     mic.onend = () => {
+      if (silence.current) clearTimeout(silence.current)
       if (turn !== generation.current || !active.current) return
       if (!transcript) {
         pause('Je n’ai pas entendu ta réponse. Touche Reprendre pour continuer.')
@@ -84,6 +98,7 @@ export function useVoiceDialogue(onAnswer: (text: string) => Promise<void>) {
   function stop() {
     active.current = false
     generation.current++
+    if (silence.current) clearTimeout(silence.current)
     recognition.current?.abort()
     window.speechSynthesis?.cancel()
     setNotice('')

@@ -186,6 +186,17 @@ function App() {
               }} />
           </div>)}
         </section>}
+        {profile.conversationTastes && <section aria-label="Profil de conversation">
+          <h2>Ce que CinéMatch a retenu</h2>
+          {([
+            ['likes', 'Ce que tu aimes'],
+            ['avoids', 'Ce que tu évites'],
+            ['titles', 'Films cités'],
+          ] as const).map(([field, label]) => <div key={field}>
+            <h3>{label}</h3>
+            <p>{profile.conversationTastes?.[field].join(' · ') || 'À préciser'}</p>
+          </div>)}
+        </section>}
         {platformSettings()}
         <label className="check"><input type="checkbox" checked={profile.strictAudio}
           onChange={event => updateProfile(current => ({ ...current, strictAudio: event.target.checked }))} /> Audio français confirmé uniquement</label>

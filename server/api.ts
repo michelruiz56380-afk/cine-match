@@ -1,3 +1,5 @@
+import { tasteAgent, tasteAgentAvailable } from './taste-agent.ts'
+import { isTasteTurn } from '../src/taste-dialogue.ts'
 import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
 import { CatalogError, movieDetails, recommendations, searchMovies } from './catalog.ts'
 import { providers, type Provider } from '../src/profile.ts'
@@ -55,6 +57,25 @@ export async function catalogApi(request: Request, requireAuth = true): Promise<
     allowance.count++
     if (allowance.count > 30) return json({ message: 'Trop de demandes. Réessayez dans un instant.' }, 429, { 'Retry-After': '60' })
 
+    if (url.pathname === '/api/tastes') {
+      if (request.method === 'GET') return json({ available: tasteAgentAvailable() })
+      if (request.method !== 'POST') return json({ message: 'Méthode indisponible.' }, 405)
+      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json')
+        throw new CatalogError(415, 'La demande doit être envoyée en JSON.')
+      const raw = await request.text()
+      if (raw.length > 11000) throw new CatalogError(413, 'La conversation est trop longue.')
+      let input
+      try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
+      if (!isTasteTurn({ profile: input?.profile, reply: 'Validation' }) ||
+          !Array.isArray(input.history) || !input.history.length || input.history.length > 6 ||
+          input.history.some((item: unknown) => !item || typeof item !== 'object' ||
+            !('speaker' in item) || !['assistant', 'you'].includes(String(item.speaker)) ||
+            !('text' in item) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 1100)) {
+        throw new CatalogError(400, 'Conversation ou profil invalide.')
+      }
+      return json(await tasteAgent(input.profile, input.history))
+    }
+
     if (request.method === 'GET' && url.pathname === '/api/movies/search') {
       const query = url.searchParams.get('q')?.trim() ?? ''
       if (query.length < 2 || query.length > 120) throw new CatalogError(400, 'Saisis entre 2 et 120 caractères.')
@@ -71,7 +92,8 @@ export async function catalogApi(request: Request, requireAuth = true): Promise<
       let input
       try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
       if (typeof input?.message !== 'string' || !input.message.trim() || input.message.length > 500 ||
-          typeof input.tastes !== 'string' || input.tastes.length > 1000 || typeof input.strictAudio !== 'boolean' ||
+          typeof input.tastes !== 'string' || input.tastes.length > 1000 ||
+          (input.avoids !== undefined && (typeof input.avoids !== 'string' || input.avoids.length > 500)) || typeof input.strictAudio !== 'boolean' ||
           !Array.isArray(input.platforms) || input.platforms.length > providers.length ||
           input.platforms.some((value: Provider) => !providers.includes(value))) {
         throw new CatalogError(400, 'Demande ou préférences invalides.')
@@ -82,9 +104,15 @@ export async function catalogApi(request: Request, requireAuth = true): Promise<
             !Array.isArray(selected) || selected.length > providers.length || selected.some(value => !providers.includes(value)))) {
         throw new CatalogError(400, 'Confirmations audio invalides.')
       }
+      const examples = input.examples ?? []
+      if (!Array.isArray(examples) || examples.length > 4 ||
+          examples.some(title => typeof title !== 'string' || !title.trim() || title.length > 90))
+        throw new CatalogError(400, 'Exemples de films invalides.')
       return json(await recommendations({
         message: input.message,
         tastes: input.tastes,
+        avoids: input.avoids ?? '',
+        examples,
         genreIds: cleanIds(input.genreIds ?? [], 5),
         strictAudio: input.strictAudio,
         confirmedAudio: audio,

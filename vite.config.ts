@@ -5,7 +5,9 @@ import { catalogApi } from './server/api.ts'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  process.env.TMDB_ACCESS_TOKEN ??= env.TMDB_ACCESS_TOKEN
+  for (const key of ['TMDB_ACCESS_TOKEN', 'GEMINI_API_KEY', 'GEMINI_MODEL']) {
+    if (env[key]) process.env[key] ??= env[key]
+  }
   return {
     plugins: [react(), tailwind(), {
       name: 'cinematch-catalog',

@@ -23,7 +23,9 @@ export function recommendMovies(request: string, profile: Profile, excluded: num
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      message: request, platforms: profile.providers, tastes: [profile.tastes, ...notes].join(' ').slice(0, 1000), genreIds, strictAudio: profile.strictAudio,
+      message: request, platforms: profile.providers, tastes: [profile.tastes, ...(profile.conversationTastes?.likes ?? []), ...notes].join(' ').slice(0, 1000),
+      examples: profile.conversationTastes?.titles.slice(-4) ?? [],
+      avoids: profile.conversationTastes?.avoids.join(' ').slice(0, 500) ?? '', genreIds, strictAudio: profile.strictAudio,
       confirmedAudio: Object.fromEntries(Object.entries(profile.audio ?? {}).filter(([, values]) => values?.length).slice(-100)),
       excluded: [...new Set([...excluded, ...blocked])], queued: queued.slice(0, 100),
     }),

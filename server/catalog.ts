@@ -9,6 +9,7 @@ type TmdbMovie = {
   poster_path?: string
   runtime?: number
   genres?: { id: number; name: string }[]
+  genre_ids?: number[]
   credits?: { cast?: { name: string }[]; crew?: { name: string; job: string }[] }
   'watch/providers'?: { results?: { FR?: { flatrate?: WatchProvider[] } } }
 }
@@ -56,14 +57,15 @@ function normalize(text: string) {
 }
 
 const genreRules = [
-  { pattern: /\b(polar|crime|mafieux|mafia)\b/, id: '80,53', label: 'Polar' },
+  { pattern: /\b(polars?|crimes?|mafieux|mafia)\b/, id: '80,53', label: 'Polar' },
   { pattern: /\b(aventure|aventures)\b/, id: '12', label: 'Aventure' },
-  { pattern: /\b(comedie|drole|rire)\b/, id: '35', label: 'Comédie' },
+  { pattern: /\b(comedies?|drole|rire)\b/, id: '35', label: 'Comédie' },
   { pattern: /\b(science-fiction|science fiction|sf)\b/, id: '878', label: 'Science-fiction' },
+  { pattern: /\b(horreur|films? d.horreur)\b/, id: '27', label: 'Horreur' },
   { pattern: /\b(action)\b/, id: '28', label: 'Action' },
   { pattern: /\b(drames?|emouvant)\b/, id: '18', label: 'Drame' },
-  { pattern: /\b(thriller|suspense)\b/, id: '53', label: 'Thriller' },
-  { pattern: /\b(documentaire)\b/, id: '99', label: 'Documentaire' },
+  { pattern: /\b(thrillers?|suspense)\b/, id: '53', label: 'Thriller' },
+  { pattern: /\b(documentaires?)\b/, id: '99', label: 'Documentaire' },
 ]
 
 export function parseRequest(message: string) {
@@ -110,19 +112,34 @@ export async function movieDetails(id: number) {
   return toMovie(await tmdb<TmdbMovie>('/movie/' + id, { append_to_response: 'credits' }, true))
 }
 
+async function exampleGenres(titles: string[]) {
+  const resolved = await Promise.all(titles.map(async title => {
+    const { results } = await tmdb<{ results: TmdbMovie[] }>('/search/movie', { query: title, include_adult: 'false' }, true)
+    const exact = results.filter(movie => [movie.title, movie.original_title].some(name => normalize(name ?? '') === normalize(title)))
+    return exact.length === 1 ? exact[0].genre_ids ?? [] : []
+  }))
+  return [...new Set(resolved.flat())].slice(0, 5)
+}
+
 export async function recommendations(input: {
-  message: string; platforms: Provider[]; excluded: number[]; queued: number[]; strictAudio: boolean; tastes: string; genreIds: number[]; confirmedAudio: Record<number, Provider[]>
+  message: string; platforms: Provider[]; excluded: number[]; queued: number[]; strictAudio: boolean; tastes: string; avoids: string; examples: string[]; genreIds: number[]; confirmedAudio: Record<number, Provider[]>
 }) {
   if (!input.platforms.length || (input.strictAudio && !Object.keys(input.confirmedAudio).length)) return []
   const constraints = parseRequest(input.message)
-  const profileGenre = genreRules.find(rule => rule.pattern.test(normalize(input.tastes)))
-  const affinityGenres = profileGenre?.id ?? input.genreIds.join('|')
+  const mentionedGenres = genreRules.filter(rule => rule.pattern.test(normalize(input.tastes)))
+    .flatMap(rule => rule.id.split(',')).map(Number)
+  const exampleIds = !constraints.genre && !mentionedGenres.length && !input.genreIds.length
+    ? await exampleGenres(input.examples) : []
+  const affinityGenres = [...new Set([...mentionedGenres, ...input.genreIds, ...exampleIds])].slice(0, 8).join('|')
+  const avoidedGenres = constraints.genre ? [] : genreRules
+    .filter(rule => rule.pattern.test(normalize(input.avoids))).flatMap(rule => rule.id.split(',')).map(Number)
   const map = await providerMap()
   const selectedIds = [...map].filter(([, name]) => input.platforms.includes(name)).map(([id]) => id)
   if (!selectedIds.length) throw new CatalogError(503, 'Les plateformes choisies ne sont pas disponibles chez TMDB.')
   const filter = {
     watch_region: 'FR', with_watch_monetization_types: 'flatrate', include_adult: 'false',
     ...(constraints.genre && { with_genres: constraints.genre.id }),
+    ...(avoidedGenres.length > 0 && { without_genres: avoidedGenres.join(',') }),
     ...(constraints.trueStory && { with_keywords: '9672' }),
     ...(constraints.minutes !== undefined && { 'with_runtime.lte': String(constraints.minutes) }),
   }
@@ -149,6 +166,7 @@ export async function recommendations(input: {
       const discovered = groups.some(group => group.results.some(movie => movie.id === id))
       if (!discovered && (constraints.genre || constraints.trueStory)) return
       const item = await tmdb<TmdbMovie>('/movie/' + id, { append_to_response: 'credits,watch/providers' })
+      if (item.genres?.some(genre => avoidedGenres.includes(genre.id))) return
       if (constraints.minutes !== undefined && (!item.runtime || item.runtime > constraints.minutes)) return
       const available = [...new Set((item['watch/providers']?.results?.FR?.flatrate ?? [])
         .map(offer => map.get(offer.provider_id))
