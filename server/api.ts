@@ -1,129 +1,190 @@
-import { tasteAgent, tasteAgentAvailable } from './taste-agent.ts'
-import { isTasteTurn } from '../src/taste-dialogue.ts'
+import Anthropic from '@anthropic-ai/sdk'
+import { providers, verdicts, type ConversationView, type Mode, type Profile, type Provider } from '../src/types.ts'
 import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
-import { CatalogError, movieDetails, recommendations, searchMovies } from './catalog.ts'
-import { providers, type Provider } from '../src/profile.ts'
-
-const windowMs = 60_000
-let allowance = { start: 0, count: 0 }
+import { AppError, providerIds } from './tmdb.ts'
+import { loadConversation, loadProfile, monthUsage, saveConversation, saveProfile, type Conversation, type KeyValue } from './store.ts'
+import { addUserMessage, advance, agentConfigured, applyVerdict, costOf, monthlyCap, newConversation, type Client } from './agent.ts'
+import { seedProfile } from './seed.ts'
 
 function json(value: unknown, status = 200, headers?: Record<string, string>) {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 }
 
-function cleanIds(value: unknown, max: number) {
-  if (!Array.isArray(value) || value.length > max || value.some(id => !Number.isSafeInteger(id) || id <= 0))
-    throw new CatalogError(400, 'Identifiants de films invalides.')
-  return value as number[]
+async function body(request: Request, max = 4000): Promise<Record<string, unknown>> {
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new AppError(415, 'La demande doit être envoyée en JSON.')
+  const raw = await request.text()
+  if (raw.length > max) throw new AppError(413, 'La demande est trop longue.')
+  try {
+    const value = JSON.parse(raw)
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch { /* handled below */ }
+  throw new AppError(400, 'Demande illisible.')
 }
 
-export async function catalogApi(request: Request, requireAuth = true): Promise<Response> {
+function view(conversation: Conversation | null): ConversationView | undefined {
+  return conversation ? { id: conversation.id, mode: conversation.mode, items: conversation.items, pending: conversation.pending } : undefined
+}
+
+const modes: Mode[] = ['taste', 'tonight']
+function isMode(value: unknown): value is Mode { return modes.includes(value as Mode) }
+function int(value: unknown) {
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new AppError(400, 'Identifiant invalide.')
+  return value as number
+}
+function text(value: unknown, max: number) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+function list(value: unknown) {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((item): item is string => typeof item === 'string' && !!item.trim()).map(item => item.trim().slice(0, 140)).slice(0, 20)
+}
+
+let allowance = { start: 0, count: 0 }
+
+export type Deps = { store: KeyValue; client?: Client; requireAuth?: boolean }
+
+export async function handle(request: Request, deps: Deps): Promise<Response> {
+  const { store, requireAuth = true } = deps
   const url = new URL(request.url)
+  const route = url.pathname.replace(/^\/api\//, '')
   try {
-    const sessionRoute = url.pathname === '/api/session'
-    if (sessionRoute && !requireAuth) return json({ authenticated: true })
+    if (route === 'health' && request.method === 'GET') {
+      // Says which server variables are present (never their values), to diagnose a deployment before signing in.
+      const secret = process.env.CINEMATCH_ACCESS_SECRET ?? ''
+      // A real but cheap TMDB call proves that the token is accepted.
+      const catalog = process.env.TMDB_ACCESS_TOKEN
+        ? await providerIds().then(map => map.size ? 'ok' : 'aucune plateforme trouvée', (error: Error) => error.message) : 'absent'
+      return json({
+        catalog,
+        tmdb: !!process.env.TMDB_ACCESS_TOKEN, anthropic: agentConfigured(),
+        password: secret.length >= 24 ? 'ok' : secret ? 'trop court' : 'absent',
+      })
+    }
     if (requireAuth) {
       const secret = process.env.CINEMATCH_ACCESS_SECRET
-      if (!secret || secret.length < 24) throw new CatalogError(503, 'L’accès au catalogue doit être configuré sur Netlify.')
+      if (!secret || secret.length < 24) throw new AppError(503, 'Le mot de passe d’accès (CINEMATCH_ACCESS_SECRET) doit être configuré sur Netlify.')
       const authenticated = validSession(request, secret)
-      if (sessionRoute) {
+      if (route === 'session') {
         if (request.method === 'GET') return json({ authenticated })
-        if (request.headers.get('origin') !== url.origin)
-          throw new CatalogError(403, 'Origine de connexion invalide.')
-        if (request.method === 'DELETE') {
-          return json({ authenticated: false }, 200, { 'Set-Cookie': clearSessionCookie() })
-        }
-        if (request.method === 'POST') {
-          if (request.headers.get('content-type')?.split(';')[0] !== 'application/json')
-            throw new CatalogError(415, 'La demande doit être envoyée en JSON.')
-          const raw = await request.text()
-          if (raw.length > 2000) throw new CatalogError(413, 'La demande est trop longue.')
-          let input
-          try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
-          if (typeof input?.password !== 'string' || typeof input.remember !== 'boolean')
-            throw new CatalogError(400, 'Demande de connexion invalide.')
-          if (!secureEquals(input.password, secret)) throw new CatalogError(401, 'Mot de passe incorrect.')
-          return json({ authenticated: true }, 200, { 'Set-Cookie': sessionCookie(secret, input.remember) })
-        }
-        return json({ message: 'Méthode indisponible.' }, 405)
+        if (request.headers.get('origin') !== url.origin) throw new AppError(403, 'Origine de connexion invalide.')
+        if (request.method === 'DELETE') return json({ authenticated: false }, 200, { 'Set-Cookie': clearSessionCookie() })
+        if (request.method !== 'POST') return json({ message: 'Méthode indisponible.' }, 405)
+        const input = await body(request, 2000)
+        if (typeof input.password !== 'string' || typeof input.remember !== 'boolean') throw new AppError(400, 'Demande de connexion invalide.')
+        if (!secureEquals(input.password, secret)) throw new AppError(401, 'Mot de passe incorrect.')
+        return json({ authenticated: true }, 200, { 'Set-Cookie': sessionCookie(secret, input.remember) })
       }
-      const expected = 'Basic ' + Buffer.from('cinematch:' + secret).toString('base64')
-      if (!authenticated && !secureEquals(request.headers.get('authorization') ?? '', expected)) {
-        return json({ message: 'Connecte-toi pour accéder au catalogue.' }, 401)
-      }
+      if (!authenticated) return json({ message: 'Connecte-toi pour continuer.' }, 401)
+      if (request.method !== 'GET' && request.headers.get('origin') !== url.origin) throw new AppError(403, 'Origine invalide.')
+    } else if (route === 'session') {
+      return json({ authenticated: true })
     }
+
     const now = Date.now()
-    if (now - allowance.start >= windowMs) allowance = { start: now, count: 0 }
-    allowance.count++
-    if (allowance.count > 30) return json({ message: 'Trop de demandes. Réessayez dans un instant.' }, 429, { 'Retry-After': '60' })
+    if (now - allowance.start >= 60_000) allowance = { start: now, count: 0 }
+    if (++allowance.count > 90) return json({ message: 'Trop de demandes. Réessaie dans un instant.' }, 429, { 'Retry-After': '60' })
 
-    if (url.pathname === '/api/tastes') {
-      if (request.method === 'GET') return json({ available: tasteAgentAvailable() })
-      if (request.method !== 'POST') return json({ message: 'Méthode indisponible.' }, 405)
-      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json')
-        throw new CatalogError(415, 'La demande doit être envoyée en JSON.')
-      const raw = await request.text()
-      if (raw.length > 11000) throw new CatalogError(413, 'La conversation est trop longue.')
-      let input
-      try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
-      if (!isTasteTurn({ profile: input?.profile, reply: 'Validation' }) ||
-          !Array.isArray(input.history) || !input.history.length || input.history.length > 6 ||
-          input.history.some((item: unknown) => !item || typeof item !== 'object' ||
-            !('speaker' in item) || !['assistant', 'you'].includes(String(item.speaker)) ||
-            !('text' in item) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 1100)) {
-        throw new CatalogError(400, 'Conversation ou profil invalide.')
+    if (route === 'state' && request.method === 'GET') {
+      const profile = await loadProfile(store)
+      let missing: string[] = []
+      if (!profile.seeded && process.env.TMDB_ACCESS_TOKEN) {
+        missing = await seedProfile(profile)
+        await saveProfile(store, profile)
       }
-      return json(await tasteAgent(input.profile, input.history))
+      const [taste, tonight, usage] = await Promise.all([loadConversation(store, 'taste'), loadConversation(store, 'tonight'), monthUsage(store)])
+      return json({
+        profile, conversations: { taste: view(taste), tonight: view(tonight) }, agent: agentConfigured(),
+        catalog: !!process.env.TMDB_ACCESS_TOKEN, usage: { spent: Math.round(costOf(usage) * 100) / 100, cap: monthlyCap() }, missing,
+      })
     }
 
-    if (request.method === 'GET' && url.pathname === '/api/movies/search') {
-      const query = url.searchParams.get('q')?.trim() ?? ''
-      if (query.length < 2 || query.length > 120) throw new CatalogError(400, 'Saisis entre 2 et 120 caractères.')
-      return json(await searchMovies(query))
+    if (request.method !== 'POST') return json({ message: 'Route introuvable.' }, 404)
+    const input = await body(request)
+
+    if (route === 'films') {
+      const id = int(input.id)
+      const verdict = input.verdict === null ? null : verdicts.find(value => value.key === input.verdict)?.key
+      if (verdict === undefined) throw new AppError(400, 'Avis invalide.')
+      const profile = await loadProfile(store)
+      const current = profile.films[id]
+      applyVerdict(profile, {
+        id, title: text(input.title, 200) || current?.title || '#' + id, year: Number.isSafeInteger(input.year) ? input.year as number : current?.year ?? 0,
+        poster: typeof input.poster === 'string' && input.poster.startsWith('https://image.tmdb.org/') ? input.poster : current?.poster,
+      }, verdict)
+      await saveProfile(store, profile)
+      return json({ profile })
     }
-    const details = url.pathname.match(/^\/api\/movies\/([1-9]\d{0,8})$/)
-    if (request.method === 'GET' && details) return json(await movieDetails(Number(details[1])))
-    if (request.method === 'POST' && url.pathname === '/api/recommend') {
-      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
-        throw new CatalogError(415, 'La demande doit être envoyée en JSON.')
+
+    if (route === 'settings') {
+      const profile = await loadProfile(store)
+      if (Array.isArray(input.providers)) {
+        if (input.providers.some(value => !providers.includes(value as Provider))) throw new AppError(400, 'Plateforme inconnue.')
+        profile.providers = [...new Set(input.providers as Provider[])]
       }
-      const raw = await request.text()
-      if (raw.length > 12000) throw new CatalogError(413, 'La demande est trop longue.')
-      let input
-      try { input = JSON.parse(raw) } catch { throw new CatalogError(400, 'Demande illisible.') }
-      if (typeof input?.message !== 'string' || !input.message.trim() || input.message.length > 500 ||
-          typeof input.tastes !== 'string' || input.tastes.length > 1000 ||
-          (input.avoids !== undefined && (typeof input.avoids !== 'string' || input.avoids.length > 500)) || typeof input.strictAudio !== 'boolean' ||
-          !Array.isArray(input.platforms) || input.platforms.length > providers.length ||
-          input.platforms.some((value: Provider) => !providers.includes(value))) {
-        throw new CatalogError(400, 'Demande ou préférences invalides.')
+      if (typeof input.strictAudio === 'boolean') profile.strictAudio = input.strictAudio
+      if (typeof input.summary === 'string') profile.summary = text(input.summary, 900)
+      profile.likes = list(input.likes) ?? profile.likes
+      profile.avoids = list(input.avoids) ?? profile.avoids
+      profile.hypotheses = list(input.hypotheses) ?? profile.hypotheses
+      if (input.audio && typeof input.audio === 'object') {
+        const audio = input.audio as { id?: unknown; platform?: unknown; confirmed?: unknown }
+        const id = int(audio.id)
+        if (!providers.includes(audio.platform as Provider)) throw new AppError(400, 'Plateforme inconnue.')
+        const current = new Set(profile.audio[id] ?? [])
+        if (audio.confirmed) current.add(audio.platform as Provider)
+        else current.delete(audio.platform as Provider)
+        profile.audio[id] = [...current]
       }
-      const audio = input.confirmedAudio ?? {}
-      if (typeof audio !== 'object' || Array.isArray(audio) || Object.entries(audio).length > 100 ||
-          Object.entries(audio).some(([id, selected]) => !/^[1-9]\d{0,8}$/.test(id) ||
-            !Array.isArray(selected) || selected.length > providers.length || selected.some(value => !providers.includes(value)))) {
-        throw new CatalogError(400, 'Confirmations audio invalides.')
-      }
-      const examples = input.examples ?? []
-      if (!Array.isArray(examples) || examples.length > 4 ||
-          examples.some(title => typeof title !== 'string' || !title.trim() || title.length > 90))
-        throw new CatalogError(400, 'Exemples de films invalides.')
-      return json(await recommendations({
-        message: input.message,
-        tastes: input.tastes,
-        avoids: input.avoids ?? '',
-        examples,
-        genreIds: cleanIds(input.genreIds ?? [], 5),
-        strictAudio: input.strictAudio,
-        confirmedAudio: audio,
-        platforms: [...new Set<Provider>(input.platforms)],
-        excluded: cleanIds(input.excluded, 1000),
-        queued: cleanIds(input.queued, 100),
-      }))
+      await saveProfile(store, profile)
+      return json({ profile })
     }
+
+    if (route === 'reset') {
+      if (input.what === 'profile') {
+        await store.delete('profile')
+        await Promise.all(modes.map(mode => store.delete('conversation:' + mode)))
+        return json({ ok: true })
+      }
+      if (isMode(input.mode)) { await store.delete('conversation:' + input.mode); return json({ ok: true }) }
+      throw new AppError(400, 'Réinitialisation invalide.')
+    }
+
+    if (route === 'agent') {
+      if (!isMode(input.mode)) throw new AppError(400, 'Mode invalide.')
+      if (!agentConfigured() || !deps.client) throw new AppError(503, 'Claude n’est pas encore branché : ajoute ANTHROPIC_API_KEY dans les variables d’environnement Netlify.')
+      const profile = await loadProfile(store)
+      let conversation = await loadConversation(store, input.mode)
+      const message = text(input.text, 1500)
+      if (input.action === 'start' || !conversation) {
+        conversation = newConversation(profile, input.mode)
+        addUserMessage(conversation, input.mode === 'taste'
+          ? (Object.keys(profile.films).length > 5
+            ? '[Michel ouvre l’étalonnage. Salue-le en une phrase et lance une série de films qui teste une hypothèse de son profil.]'
+            : '[Michel ouvre l’étalonnage pour la première fois. Présente le principe en une phrase et lance une première série variée.]')
+          : (message || '[Michel ouvre la séance du soir sans demande précise. Demande-lui en une phrase son envie du moment.]'),
+        input.mode === 'tonight' && !!message)
+      } else if (input.action === 'message') {
+        if (!message) throw new AppError(400, 'Message vide.')
+        if (conversation.pending) throw new AppError(409, 'CinéMatch n’a pas fini de répondre. Patiente un instant.')
+        addUserMessage(conversation, message)
+      } else if (input.action !== 'continue') {
+        throw new AppError(400, 'Action invalide.')
+      }
+      await saveConversation(store, conversation)
+      const { retry } = await advance(store, conversation, profile, deps.client)
+      return json({ conversation: view(conversation), profile, retry })
+    }
+
     return json({ message: 'Route introuvable.' }, 404)
   } catch (error) {
-    if (error instanceof CatalogError) return json({ message: error.message }, error.status)
+    if (error instanceof AppError) return json({ message: error.message }, error.status)
+    console.error(error)
     return json({ message: 'Impossible de traiter la demande pour le moment.' }, 500)
   }
 }
+
+export function defaultClient(): Client | undefined {
+  return process.env.ANTHROPIC_API_KEY ? new Anthropic() : undefined
+}
+
+export type { Profile }

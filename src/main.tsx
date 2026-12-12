@@ -1,220 +1,238 @@
-import { useEffect, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bookmark, Clapperboard, History, House, Send, UserRound } from 'lucide-react'
+import { ArrowLeft, Bookmark, History, House, RotateCcw, Sparkles, Trash2, UserRound } from 'lucide-react'
 import '@fontsource/manrope/400.css'
-import '@fontsource/manrope/700.css'
+import '@fontsource/manrope/600.css'
+import '@fontsource/manrope/800.css'
 import './style.css'
-import { demoMovies } from './demo'
-import { catalogRequest, recommendMovies } from './catalog'
 import { CatalogAccess } from './access'
-import { Conversation } from './conversation'
-import { Microphone } from './microphone'
-import { speakFrench } from './voice'
-import { defaultFeedback, defaultProfile, isDemo, profileKey, providers, readProfile, selectDemo, setFeedback, type Feedback, type Movie } from './profile'
+import { loadState, request, resetConversation, resetProfile, setVerdict, talk, updateSettings, type ServerState } from './api'
+import { Chat } from './chat'
+import { providers, verdicts, verdictOf, type ConversationView, type FilmEntry, type Mode, type Profile, type Provider } from './types'
+import { Composer, EmptyState, Logo, Poster, type Rate } from './ui'
 
-const sections = [
+const tabs = [
   { title: 'Ce soir', icon: House },
   { title: 'À voir', icon: Bookmark },
   { title: 'Films vus', icon: History },
   { title: 'Mes goûts', icon: UserRound },
 ] as const
-const suggestions = ['Une histoire vraie', 'Une grande aventure', 'Un polar prenant', 'Me laisser surprendre']
+const suggestions = ['Une histoire vraie prenante', 'Un grand polar', 'Une pépite des années 70', 'Moins de 2 h, pas trop sombre', 'Surprends-moi']
 
 function App() {
-  const [profile, updateProfile] = useState(() => readProfile(localStorage))
-  const [storageError, setStorageError] = useState(false)
-  const [section, setSection] = useState(0)
-  const [input, setInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [learning, setLearning] = useState(!profile.conversationReady)
-  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<ServerState | null>(null)
+  const [tab, setTab] = useState(0)
+  const [calibrating, setCalibrating] = useState(false)
+  const [busy, setBusy] = useState<Mode | null>(null)
   const [error, setError] = useState('')
-  const [session, setSession] = useState<{ request: string; results: Movie[]; excluded: number[] } | null>(null)
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(profileKey, JSON.stringify(profile))
-      setStorageError(false)
-    } catch {
-      setStorageError(true)
-    }
-  }, [profile])
+  const refresh = useCallback(() => loadState().then(setState).catch(failure => setError(failure.message)), [])
+  useEffect(() => { void refresh() }, [refresh])
 
-  async function run(task: () => Promise<void>) {
-    setBusy(true)
+  const setProfile = (profile: Profile) => setState(current => current && { ...current, profile })
+  const setConversation = (conversation: ConversationView | undefined, mode: Mode) =>
+    setState(current => current && { ...current, conversations: { ...current.conversations, [mode]: conversation } })
+
+  async function send(mode: Mode, action: 'start' | 'message', text?: string) {
+    if (busy) return
+    setBusy(mode)
     setError('')
+    if (text && action === 'message') setState(current => {
+      const conversation = current?.conversations[mode]
+      return current && conversation ? { ...current, conversations: { ...current.conversations,
+        [mode]: { ...conversation, items: [...conversation.items, { kind: 'text', role: 'user', text }] } } } : current
+    })
     try {
-      await task()
+      await talk(mode, action, text, (conversation, profile) => { setConversation(conversation, mode); setProfile(profile) })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'La demande a échoué.')
+      void refresh()
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
-  function recommend(request: string, excluded: number[] = [], oral = false) {
-    const cleanRequest = request.trim()
-    if (!cleanRequest || busy) return
-    void run(async () => {
-      const results = isDemo ? selectDemo(demoMovies, profile, cleanRequest, excluded)
-        : await recommendMovies(cleanRequest, profile, excluded)
-      setSession({ request: cleanRequest, results, excluded: [...excluded, ...results.map(movie => movie.id)] })
-      setInput('')
-      if (oral) speakFrench(results.length ? 'Pour ce soir, je te propose ' + results.map(movie => movie.title).join(', ') + '.'
-        : 'Je n’ai pas trouvé de proposition vérifiable. Essaie une envie un peu plus large.')
-    })
+  const rate: Rate = (film, verdict) => {
+    if (!state) return
+    // Optimistic update so the chips respond instantly.
+    const films = { ...state.profile.films }
+    if (verdict === null) delete films[film.id]
+    else films[film.id] = { ...film, ...verdicts.find(value => value.key === verdict)!.patch, updatedAt: new Date().toISOString() }
+    setProfile({ ...state.profile, films })
+    setVerdict(film, verdict).then(result => setProfile(result.profile)).catch(failure => setError(failure.message))
   }
+  const settings = (patch: Record<string, unknown>) =>
+    updateSettings(patch).then(result => setProfile(result.profile)).catch(failure => setError(failure.message))
+  const audio = (id: number, platform: Provider, confirmed: boolean) => settings({ audio: { id, platform, confirmed } })
 
-  function feedback(movie: Movie, patch: Partial<Feedback>) {
-    updateProfile(current => {
-      const next = setFeedback(current, movie.id, patch)
-      const previous = current.movies?.find(item => item.id === movie.id)
-      return { ...next, movies: [
-        ...(current.movies ?? []).filter(item => item.id !== movie.id),
-        previous?.checkedAt && !movie.checkedAt ? previous : movie,
-      ] }
-    })
-  }
+  if (!state) return <main className="screen center">{error ? <p className="error" role="alert">{error}</p> : <p className="muted" role="status">Chargement de ton profil…</p>}</main>
+  const { profile } = state
+  const films = Object.values(profile.films)
+  const notice = !state.catalog ? 'Le catalogue TMDB n’est pas configuré sur le serveur.' : !state.agent ? 'Claude n’est pas encore branché : ajoute ANTHROPIC_API_KEY dans Netlify.' : ''
 
-  function platformSettings() {
-    return <fieldset><legend>Mes plateformes</legend><div className="controls">
-      {providers.map(provider => <button key={provider} aria-pressed={profile.providers.includes(provider)}
-        onClick={() => updateProfile(current => ({
-          ...current,
-          providers: current.providers.includes(provider)
-            ? current.providers.filter(value => value !== provider)
-            : [...current.providers, provider],
-        }))}>{provider}</button>)}
-    </div></fieldset>
-  }
-
-  function card(movie: Movie, showActions = false) {
-    const state = profile.feedback[movie.id] ?? defaultFeedback
-    return <article className="movie" key={movie.id}>
-      {movie.poster ? <img className="poster" src={movie.poster} alt="" loading="lazy"
-        onError={event => { event.currentTarget.hidden = true }} /> : <div className="poster" aria-hidden="true"><Clapperboard /></div>}
-      <div>
-        <h3>{movie.title}</h3>
-        {movie.originalTitle && movie.originalTitle !== movie.title && <p>Titre original · {movie.originalTitle}</p>}
-        <p>{[movie.year, movie.minutes ? movie.minutes + ' min' : '', movie.genre].filter(Boolean).join(' · ')}</p>
-        {movie.director && <p>Réalisation · {movie.director}</p>}
-        {!!movie.cast?.length && <p>Avec {movie.cast.join(', ')}</p>}
-        <p>{movie.synopsis || 'Synopsis en français indisponible.'}</p>
-        {movie.reason && <p>{movie.reason}</p>}
-        {isDemo && <p>Offre fictive · {movie.provider}</p>}
-        {!!movie.platforms?.length && <p>Inclus en France · {movie.platforms.join(', ')}<br />
-          Vérifié le {new Date(movie.checkedAt!).toLocaleDateString('fr-FR')} · Données TMDB / JustWatch</p>}
-        {movie.platforms?.length ? movie.platforms.map(platform => {
-          const confirmed = profile.audio?.[movie.id]?.includes(platform) ?? false
-          return <label className="check" key={platform}>
-            <input type="checkbox" checked={confirmed} onChange={event => {
-              const checked = event.target.checked
-              updateProfile(current => {
-                const marked = current.audio?.[movie.id] ?? []
-                return { ...current, audio: { ...current.audio, [movie.id]: checked ? [...marked, platform] : marked.filter(value => value !== platform) } }
-              })
-            }} />
-            {platform} · {confirmed ? 'Audio français confirmé par toi' : 'Audio français à vérifier'}
-          </label>
-        }) : <p>Audio français à vérifier</p>}
-        {showActions && <div className="controls">
-          <button aria-pressed={state.intent === 'queued'} onClick={() => feedback(movie, { intent: state.intent === 'queued' ? 'none' : 'queued' })}>À voir</button>
-          <button aria-pressed={state.watched === 'watched'} onClick={() => feedback(movie, { watched: state.watched === 'watched' ? 'unknown' : 'watched' })}>Déjà vu</button>
-          <button aria-pressed={state.intent === 'rejected'} onClick={() => feedback(movie, { intent: state.intent === 'rejected' ? 'none' : 'rejected' })}>Pas intéressé</button>
-          <button aria-pressed={state.watched === 'unsure'} onClick={() => feedback(movie, { watched: state.watched === 'unsure' ? 'unknown' : 'unsure' })}>Je ne sais plus</button>
-        </div>}
-        {state.watched === 'watched' && <label>Appréciation <select value={state.rating}
-          onChange={event => feedback(movie, { rating: event.target.value as Feedback['rating'] })}>
-          <option value="unknown">Sans note</option><option value="loved">Adoré</option><option value="liked">Aimé</option>
-          <option value="neutral">Neutre</option><option value="disliked">Pas aimé</option>
-        </select></label>}
+  function chatScreen(mode: Mode) {
+    const conversation = state!.conversations[mode]!
+    return <>
+      <Chat conversation={conversation} profile={profile} busy={busy === mode} onRate={rate} onAudio={audio}
+        onSendRatings={text => void send(mode, 'message', text)} />
+      <div className="dock">
+        {mode === 'tonight' && conversation.items.some(item => item.kind === 'films') &&
+          <button className="chip" disabled={!!busy} onClick={() => void send(mode, 'message', 'Autres propositions, s’il te plaît.')}>Autres propositions</button>}
+        <Composer busy={!!busy} placeholder={mode === 'taste' ? 'Réponds ou parle-moi de tes goûts…' : 'Précise ton envie…'}
+          onSend={text => void send(mode, 'message', text)} />
       </div>
-    </article>
+    </>
   }
 
-  const savedMovies = isDemo ? demoMovies : profile.movies ?? []
-  const queue = savedMovies.filter(movie => profile.feedback[movie.id]?.intent === 'queued')
-  const seen = savedMovies.filter(movie => profile.feedback[movie.id]?.watched === 'watched')
+  if (calibrating) {
+    const conversation = state.conversations.taste
+    return <main className="screen chat-screen">
+      <header className="bar">
+        <button className="icon-button ghost" onClick={() => setCalibrating(false)} aria-label="Retour"><ArrowLeft size={20} /></button>
+        <h1 className="bar-title">Affiner mes goûts</h1>
+        <button className="icon-button ghost" disabled={!!busy} aria-label="Nouvelle série de tests"
+          onClick={() => void resetConversation('taste').then(() => send('taste', 'start'))}><RotateCcw size={18} /></button>
+      </header>
+      {error && <p className="error" role="alert">{error}</p>}
+      {conversation ? chatScreen('taste') : <EmptyState icon={Sparkles} title="On fait connaissance ?">
+        <p>Je te montre quelques films, tu me dis d’un geste ce que tu en penses. À chaque série, j’affine ton profil.</p>
+        <button className="primary" disabled={!!busy || !state.agent} onClick={() => void send('taste', 'start')}>Commencer les tests</button>
+      </EmptyState>}
+      {busy === 'taste' && !conversation && <p className="muted" role="status">CinéMatch prépare une série…</p>}
+    </main>
+  }
+
+  const queue = films.filter(film => film.intent === 'want' && film.watched !== 'yes')
+  const seen = films.filter(film => film.watched === 'yes')
+  const tonight = state.conversations.tonight
+  const rated = films.filter(film => film.rating).length
 
   return <>
-    <main>
-      <header><span className="brand"><Clapperboard aria-hidden="true" /> Ciné<span>Match</span></span><span className="avatar" aria-label="Michel">M</span></header>
-      {isDemo && <p className="notice">Mode démonstration · Films et offres fictifs</p>}
-      {busy && <p role="status">Recherche en cours…</p>}
-      {error && <p role="alert">{error}</p>}
-      {storageError && <p role="alert">La sauvegarde locale est indisponible sur ce navigateur.</p>}
-      {section === 0 && learning && <Conversation profile={profile} setProfile={updateProfile} onTonight={() => setLearning(false)} />}
-      {section === 0 && !learning && <>
-        {!session && <div className="intro"><p className="eyebrow">TA SÉANCE PRIVÉE</p><h1>On regarde quoi ce soir ?</h1>
-          <p>Moins de recherche. Plus de cinéma.</p>{platformSettings()}<button onClick={() => setLearning(true)}>Parler de mes goûts</button></div>}
-        {session && <><button onClick={() => setSession(null)}>Retour</button><h1>Ta séance du soir</h1></>}
-        <div className="voice-controls"><Microphone disabled={busy} label="Dire mon envie au micro"
-          onAnswer={value => recommend(value, [], true)} /></div>
-        <form onSubmit={event => { event.preventDefault(); recommend(input) }}>
-          <label htmlFor="request">Parle-moi de ton envie</label>
-          <div className="entry"><input id="request" value={input} onChange={event => setInput(event.target.value)} maxLength={500} placeholder="Une histoire vraie, moins de 2 h…" />
-            <button type="submit" className="primary" aria-label="Envoyer" disabled={busy || !input.trim()}><Send size={20} /></button></div>
-        </form>
-        {!session && <div className="controls">{suggestions.map(value => <button key={value} disabled={busy} onClick={() => recommend(value)}>{value}</button>)}</div>}
-        {session && <section aria-label="Propositions" aria-live="polite">
-          <p className="request">{session.request}</p>
-          {session.results.length ? <>
-            <h2>{isDemo ? 'Propositions de démonstration' : 'Pour ce soir'}</h2>
-            {session.results.map(movie => card(movie, true))}
-            <button disabled={busy} onClick={() => recommend(session.request, session.excluded)}>Autres propositions</button>
-          </> : <p>{profile.strictAudio ? 'Aucune offre avec audio français confirmé. Tu peux modifier ce filtre dans Mes goûts.' :
-            'Aucun autre film vérifiable ne correspond. Essaie une durée plus longue ou une autre plateforme.'}</p>}
-        </section>}
-      </>}
-      {section === 1 && <><h1>À voir</h1>{queue.length ? queue.map(movie => card(movie, true)) : <p>Aucun film enregistré pour le moment.</p>}</>}
-      {section === 2 && <><h1>Films vus</h1><label htmlFor="seen-search">Rechercher un film vu</label>
-        <input id="seen-search" value={search} onChange={event => setSearch(event.target.value)} />
-        {!seen.length && <p>Aucun film déclaré vu.</p>}
-        {seen.filter(movie => movie.title.toLocaleLowerCase('fr').includes(search.toLocaleLowerCase('fr').trim())).map(movie => card(movie, true))}
-      </>}
-      {section === 3 && <><h1>Ton ADN cinéma</h1><label htmlFor="tastes">Mes goûts</label>
-        <textarea maxLength={1000} id="tastes" value={profile.tastes} onChange={event => updateProfile(current => ({ ...current, tastes: event.target.value }))} />
-        <button onClick={() => { setLearning(true); setSession(null); setSection(0); setError('') }}>Affiner mes goûts avec CinéMatch</button>
-        {!!profile.filmNotes && <section aria-label="Ce que tu as aimé">
-          <h2>Ce que tu as aimé dans tes films</h2>
-          {savedMovies.filter(movie => profile.filmNotes?.[movie.id]).map(movie => <div key={movie.id}>
-            <label htmlFor={'film-note-' + movie.id}>{movie.title}</label>
-            <textarea id={'film-note-' + movie.id} maxLength={300} value={profile.filmNotes?.[movie.id]}
-              onChange={event => {
-                const value = event.target.value
-                updateProfile(current => ({ ...current, filmNotes: { ...current.filmNotes, [movie.id]: value } }))
-              }} />
-          </div>)}
-        </section>}
-        {profile.conversationTastes && <section aria-label="Profil de conversation">
-          <h2>Ce que CinéMatch a retenu</h2>
-          {([
-            ['likes', 'Ce que tu aimes'],
-            ['avoids', 'Ce que tu évites'],
-            ['titles', 'Films cités'],
-          ] as const).map(([field, label]) => <div key={field}>
-            <h3>{label}</h3>
-            <p>{profile.conversationTastes?.[field].join(' · ') || 'À préciser'}</p>
-          </div>)}
-        </section>}
-        {platformSettings()}
-        <label className="check"><input type="checkbox" checked={profile.strictAudio}
-          onChange={event => updateProfile(current => ({ ...current, strictAudio: event.target.checked }))} /> Audio français confirmé uniquement</label>
-        <button onClick={() => { if (window.confirm('Effacer tes préférences et tes films sur cet appareil ?')) { updateProfile(defaultProfile); setSession(null); setLearning(true); setSection(0) } }}>Effacer mes données</button>
-        <p>Données cinéma par <a href="https://www.themoviedb.org/">TMDB</a>. Disponibilités fournies par <a href="https://www.justwatch.com/fr">JustWatch</a>.</p>
-        <p>Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</p>
-        {!isDemo && import.meta.env.PROD && <button onClick={() => void run(async () => {
-          await catalogRequest('session', { method: 'DELETE' })
-          window.dispatchEvent(new Event('cinematch:session-expired'))
-        })}>Se déconnecter</button>}
-        <p><a href={isDemo ? '/' : '/?demo'}>{isDemo ? 'Ouvrir le catalogue réel' : 'Ouvrir la démonstration'}</a></p>
-      </>}
+    <main className={'screen' + (tab === 0 && tonight ? ' chat-screen' : '')}>
+      <header className="bar">
+        <Logo />
+        {tab === 0 && tonight && <button className="chip" disabled={!!busy} onClick={() => void resetConversation('tonight').then(() => setConversation(undefined, 'tonight'))}>Nouvelle séance</button>}
+      </header>
+      {notice && <p className="notice">{notice}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+
+      {tab === 0 && (tonight ? chatScreen('tonight') : <section className="hero">
+        <p className="eyebrow">Ta séance privée</p>
+        <h1>On regarde quoi ce soir ?</h1>
+        <p className="muted">Dis-moi ton envie. Je fouille tout le catalogue de tes abonnements, pas seulement les nouveautés.</p>
+        <div className="chips" role="group" aria-label="Mes plateformes">
+          {providers.map(provider => <button key={provider} className="chip platform-chip" aria-pressed={profile.providers.includes(provider)}
+            onClick={() => settings({ providers: profile.providers.includes(provider) ? profile.providers.filter(value => value !== provider) : [...profile.providers, provider] })}>{provider}</button>)}
+        </div>
+        <Composer busy={!!busy} placeholder="Une histoire vraie, moins de 2 h…" onSend={text => void send('tonight', 'start', text)} />
+        <div className="chips suggestions">
+          {suggestions.map(value => <button key={value} className="chip" disabled={!!busy || !state.agent} onClick={() => void send('tonight', 'start', value)}>{value}</button>)}
+        </div>
+        {busy === 'tonight' && <p className="muted" role="status">CinéMatch cherche dans tes catalogues…</p>}
+        <button className="card-link" onClick={() => setCalibrating(true)}>
+          <Sparkles size={20} aria-hidden="true" />
+          <span><b>Affiner mes goûts</b><br /><span className="muted">{rated} film{rated > 1 ? 's' : ''} noté{rated > 1 ? 's' : ''} · quelques tests pour mieux te connaître</span></span>
+        </button>
+      </section>)}
+
+      {tab === 1 && <section>
+        <h1>À voir</h1>
+        {queue.length ? <ul className="list">{queue.map(film => <FilmRow key={film.id} film={film} onRate={rate} actions={[['vu', 'Vu'], [null, 'Retirer']]} />)}</ul>
+          : <EmptyState icon={Bookmark} title="Ta liste est vide"><p>Marque « À voir » ou « Pas vu, envie » sur une fiche pour la retrouver ici.</p></EmptyState>}
+      </section>}
+
+      {tab === 2 && <Seen films={seen} onRate={rate} />}
+
+      {tab === 3 && <Tastes profile={profile} usage={state.usage} onCalibrate={() => setCalibrating(true)} onSettings={settings}
+        onReset={async () => { await resetProfile(); await refresh() }} />}
     </main>
-    <nav aria-label="Navigation principale">{sections.map(({ title, icon: Icon }, index) =>
-      <button key={title} aria-current={section === index ? 'page' : undefined} onClick={() => setSection(index)}>
-        <Icon size={20} aria-hidden="true" />{title}
+    <nav className="tabs" aria-label="Navigation principale">{tabs.map(({ title, icon: Icon }, index) =>
+      <button key={title} aria-current={tab === index ? 'page' : undefined} onClick={() => setTab(index)}>
+        <Icon size={22} aria-hidden="true" /><span>{title}</span>
       </button>)}</nav>
   </>
 }
 
-createRoot(document.getElementById('root')!).render(isDemo ? <App /> : <CatalogAccess><App /></CatalogAccess>)
+function FilmRow({ film, onRate, actions }: { film: FilmEntry; onRate: Rate; actions: [Parameters<Rate>[1], string][] }) {
+  return <li className="film-row">
+    <Poster src={film.poster} title={film.title} />
+    <div><h3>{film.title}</h3><p className="meta">{film.year || ''}</p></div>
+    <div className="row-actions">{actions.map(([verdict, label]) =>
+      <button key={label} className="chip small" onClick={() => onRate(film, verdict)}>{label}</button>)}</div>
+  </li>
+}
+
+function Seen({ films, onRate }: { films: FilmEntry[]; onRate: Rate }) {
+  const [search, setSearch] = useState('')
+  const shown = films.filter(film => film.title.toLocaleLowerCase('fr').includes(search.toLocaleLowerCase('fr').trim()))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return <section>
+    <h1>Films vus</h1>
+    <input className="search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher un film vu" aria-label="Rechercher un film vu" />
+    {!films.length && <EmptyState icon={History} title="Aucun film vu pour l’instant" />}
+    <ul className="grid">{shown.map(film => <li key={film.id} className="grid-item">
+      <Poster src={film.poster} title={film.title} />
+      <h3>{film.title}</h3>
+      <select aria-label={'Avis sur ' + film.title} value={verdictOf(film)}
+        onChange={event => onRate(film, event.target.value === 'remove' ? null : event.target.value as Parameters<Rate>[1])}>
+        {verdicts.filter(verdict => ['adore', 'aime', 'bof', 'pas_aime', 'vu'].includes(verdict.key)).map(verdict =>
+          <option key={verdict.key} value={verdict.key}>{verdict.key === 'vu' ? 'Vu, sans avis' : verdict.label}</option>)}
+        <option value="remove">Retirer</option>
+      </select>
+    </li>)}</ul>
+  </section>
+}
+
+function Tastes({ profile, usage, onCalibrate, onSettings, onReset }: {
+  profile: Profile; usage: ServerState['usage']; onCalibrate: () => void; onSettings: (patch: Record<string, unknown>) => void; onReset: () => Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState({ summary: '', likes: '', avoids: '', hypotheses: '' })
+  const counts = (['adore', 'aime', 'bof', 'pas_aime'] as const).map(key => [key, Object.values(profile.films).filter(film => film.rating === key).length] as const)
+  function edit() {
+    setDraft({ summary: profile.summary, likes: profile.likes.join('\n'), avoids: profile.avoids.join('\n'), hypotheses: profile.hypotheses.join('\n') })
+    setEditing(true)
+  }
+  const lines = (value: string) => value.split('\n').map(line => line.trim()).filter(Boolean)
+  return <section className="tastes">
+    <p className="eyebrow">Mes goûts</p>
+    <h1>Ton ADN cinéma</h1>
+    {editing ? <form className="edit" onSubmit={event => {
+      event.preventDefault()
+      onSettings({ summary: draft.summary, likes: lines(draft.likes), avoids: lines(draft.avoids), hypotheses: lines(draft.hypotheses) })
+      setEditing(false)
+    }}>
+      <label>Portrait<textarea rows={4} value={draft.summary} onChange={event => setDraft({ ...draft, summary: event.target.value })} /></label>
+      <label>Ce que tu aimes (une ligne par goût)<textarea rows={4} value={draft.likes} onChange={event => setDraft({ ...draft, likes: event.target.value })} /></label>
+      <label>Ce que tu évites<textarea rows={3} value={draft.avoids} onChange={event => setDraft({ ...draft, avoids: event.target.value })} /></label>
+      <label>Pistes à vérifier<textarea rows={3} value={draft.hypotheses} onChange={event => setDraft({ ...draft, hypotheses: event.target.value })} /></label>
+      <div className="chips"><button className="primary" type="submit">Enregistrer</button><button type="button" className="chip" onClick={() => setEditing(false)}>Annuler</button></div>
+    </form> : <>
+      <p className="portrait">{profile.summary || 'Ton portrait apparaîtra ici après quelques tests.'}</p>
+      {([['Tu aimes', profile.likes], ['Tu évites', profile.avoids], ['À vérifier', profile.hypotheses]] as const).map(([label, values]) => !!values.length &&
+        <div key={label}><h2>{label}</h2><div className="chips">{values.map(value => <span key={value} className="tag">{value}</span>)}</div></div>)}
+      <p className="muted small">{counts.map(([key, count]) => `${count} ${verdicts.find(verdict => verdict.key === key)!.label.toLowerCase()}`).join(' · ')}</p>
+      <div className="chips"><button className="primary" onClick={onCalibrate}><Sparkles size={18} aria-hidden="true" /> Affiner mes goûts</button>
+        <button className="chip" onClick={edit}>Modifier</button></div>
+    </>}
+
+    <h2>Mes abonnements</h2>
+    <div className="chips">{providers.map(provider => <button key={provider} className="chip platform-chip" aria-pressed={profile.providers.includes(provider)}
+      onClick={() => onSettings({ providers: profile.providers.includes(provider) ? profile.providers.filter(value => value !== provider) : [...profile.providers, provider] })}>{provider}</button>)}</div>
+    <label className="switch"><input type="checkbox" checked={profile.strictAudio} onChange={event => onSettings({ strictAudio: event.target.checked })} />
+      <span>Uniquement les films dont tu as confirmé l’audio français</span></label>
+
+    <h2>Usage de l’IA ce mois-ci</h2>
+    <p className="muted">{usage.spent.toFixed(2)} $ sur un plafond de {usage.cap} $ (estimation de l’application, distincte de la facture Anthropic).</p>
+
+    <h2>Données</h2>
+    <p className="muted small">Ton profil est enregistré sur ton site Netlify et partagé entre ton Mac et ton iPhone.</p>
+    <div className="chips">
+      <button className="chip" onClick={() => { void request('session', { method: 'DELETE' }).then(() => window.dispatchEvent(new Event('cinematch:session-expired'))) }}>Se déconnecter</button>
+      <button className="chip danger" onClick={() => { if (window.confirm('Effacer tout ton profil et tes conversations ?')) void onReset() }}><Trash2 size={16} aria-hidden="true" /> Tout effacer</button>
+    </div>
+    <p className="fine">Données cinéma : <a href="https://www.themoviedb.org/">TMDB</a>. Disponibilités : <a href="https://www.justwatch.com/fr">JustWatch</a>. Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB. Conversation : Claude, d’Anthropic.</p>
+  </section>
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><CatalogAccess><App /></CatalogAccess></StrictMode>)

@@ -1,13 +1,15 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
-import { catalogApi } from './server/api.ts'
+import { defaultClient, handle } from './server/api.ts'
+import { memoryStore } from './server/store.ts'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  for (const key of ['TMDB_ACCESS_TOKEN', 'GEMINI_API_KEY', 'GEMINI_MODEL']) {
+  for (const key of ['TMDB_ACCESS_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'CINEMATCH_MONTHLY_BUDGET']) {
     if (env[key]) process.env[key] ??= env[key]
   }
+  const store = memoryStore()
   return {
     plugins: [react(), tailwind(), {
       name: 'cinematch-catalog',
@@ -32,7 +34,7 @@ export default defineConfig(({ mode }) => {
             headers: { 'Content-Type': req.headers['content-type'] ?? '' },
             body: req.method === 'POST' ? Buffer.concat(chunks).toString('utf8') : undefined,
           })
-          const response = await catalogApi(request, false)
+          const response = await handle(request, { store, client: defaultClient(), requireAuth: false })
           res.writeHead(response.status, Object.fromEntries(response.headers))
           res.end(await response.text())
         })

@@ -1,36 +1,43 @@
 # CinéMatch
 
-Prototype personnel de recommandation de films inclus dans Netflix, Prime Video ou Disney+ en France. Le moteur utilise des filtres déterministes. Le profil, les confirmations audio et les listes restent dans le navigateur courant.
+Conseiller cinéma personnel. Claude apprend les goûts de Michel par des séries de tests (des films réels à noter d’un geste), puis, le soir, cherche dans tout le catalogue de ses abonnements (Netflix, Prime Video, Disney+ en France) jusqu’à trois films, en allant volontairement au-delà des nouveautés.
 
-## Lancer le prototype
+## Architecture
 
-Avec Node.js 24 et npm, depuis le dépôt :
+- `src/` : application React (Vite). Quatre onglets : Ce soir, À voir, Films vus, Mes goûts. L’écran « Affiner mes goûts » mène l’étalonnage.
+- `server/agent.ts` : agent Claude (API Messages, outils TMDB). Il ne peut afficher que des films renvoyés par TMDB. `recommend_films` revérifie côté serveur que chaque film est inclus dans un abonnement en France (`results.FR.flatrate`), jamais en location ni sur une chaîne Prime payante.
+- `server/tmdb.ts` : accès TMDB v3 (jeton en lecture, côté serveur uniquement).
+- `server/store.ts` : profil et conversations dans Netlify Blobs, donc partagés entre Mac et iPhone.
+- `server/seed.ts` : liste de films de départ du cahier des charges, importée au premier lancement.
+- `netlify/functions/api.ts` : une seule fonction pour `/api/*`, protégée par mot de passe (cookie signé, 30 jours).
+
+Les fonctions Netlify synchrones s’arrêtent vers 10 s. L’agent avance donc par étapes de 8,5 s au maximum, et le navigateur relance tant que le tour n’est pas fini.
+
+## Variables d’environnement (Netlify > Site configuration > Environment variables)
+
+| Variable | Rôle |
+| --- | --- |
+| `TMDB_ACCESS_TOKEN` | Jeton d’accès en lecture TMDB (API v4 Read Access Token) |
+| `CINEMATCH_ACCESS_SECRET` | Mot de passe de l’app, au moins 24 caractères |
+| `ANTHROPIC_API_KEY` | Clé API créée sur console.anthropic.com (facturée à part de l’abonnement Claude) |
+| `ANTHROPIC_MODEL` | Facultatif, `claude-sonnet-5-5` par défaut |
+| `CINEMATCH_MONTHLY_BUDGET` | Facultatif, plafond mensuel estimé en dollars (5 par défaut) |
+
+Aucune clé dans le dépôt ni dans le navigateur. Régler aussi une limite de dépense dans la console Anthropic : le plafond de l’app reste une estimation.
+
+## Développement
 
 ```sh
 npm ci
 npm test
 npm run build
-NODE_USE_ENV_PROXY=1 npm run dev
+npm run dev   # lit TMDB_ACCESS_TOKEN et ANTHROPIC_API_KEY depuis un fichier .env local (ignoré par Git)
 ```
 
-Ouvrir l’adresse affichée par Vite. Ajouter `?demo` pour ouvrir le mode fictif avec un profil séparé. Pour le catalogue réel, renseigner `TMDB_ACCESS_TOKEN` dans les secrets Cloud ou dans un fichier local `.env` ignoré par Git. Utiliser uniquement le jeton d’accès en lecture. Les affiches nécessitent un accès navigateur à `image.tmdb.org`.
+En local, le profil est gardé en mémoire et la connexion n’est pas demandée.
 
-Au premier accès, CinéMatch invite à parler librement de plusieurs goûts et films dans la même réponse, puis rassemble les préférences dans Mes goûts. Le bouton micro utilise la reconnaissance vocale fournie par le navigateur, et les questions peuvent être lues en français. Si le navigateur ne propose pas le micro, utiliser la dictée du clavier ou la saisie texte. Le profil est consultable dans Mes goûts et nourrit le classement du soir. Le moteur reconnaît des formulations courantes de genre, de durée et d’histoire vraie. Les goûts saisis influencent la sélection par genre. Le filtre audio strict s’appuie sur les confirmations utilisateur par film et plateforme. Les informations de disponibilité proviennent de TMDB et JustWatch et sont revérifiées pour chaque recommandation.
+## Limites connues
 
-## Vérification TMDB
-
-```sh
-NODE_USE_ENV_PROXY=1 npm run preflight:tmdb
-```
-
-Si le jeton est dans `.env`, utiliser `node --env-file=.env scripts/tmdb-preflight.mjs`.
-
-## Déploiement privé Netlify
-
-Déployer après autorisation et vérification de la protection du site par le mécanisme d’accès retenu sur Netlify. Configurer les secrets de fonctions `TMDB_ACCESS_TOKEN` et `CINEMATCH_ACCESS_SECRET` (au moins 24 caractères aléatoires). Ouvrir l’accueil en HTTPS et saisir le secret comme mot de passe. L’option « Se souvenir de moi pendant 30 jours » enregistre un cookie de session signé propre au navigateur. Les routes API actives en production vérifient l’accès et limitent les appels. Le serveur Vite de développement sert au test local uniquement.
-
-Restent à vérifier sur l’hébergement choisi : protection du site statique, quota et contrôle d’accès hors développement. Les essais Safari sur iPhone et l’évaluation sur dix soirées nécessitent un appareil et les abonnements réels.
-
-## Agent conversationnel
-
-Pour activer l’interprétation du profil par le modèle, renseigner `GEMINI_API_KEY` et `GEMINI_MODEL` dans les variables serveur de production. Vérifier dans Google AI Studio que le modèle sélectionné est accessible avec un quota gratuit et que le projet ne possède pas de facturation activée. La transcription de la conversation et le profil courant sont envoyés à Gemini lorsque le modèle est connecté. La démonstration utilise des règles locales. En production, une erreur du modèle conserve le message à renvoyer et laisse le profil existant intact. Le navigateur gère le micro et la lecture vocale dans les deux modes.
+- TMDB indique une disponibilité déclarée en France, datée. Elle ne garantit pas l’accès à un forfait précis.
+- L’audio français n’est jamais confirmé automatiquement : « à vérifier » par défaut, confirmable film par film.
+- La reconnaissance vocale dépend du navigateur (Safari iOS la fournit) ; sinon la dictée du clavier fonctionne.
