@@ -8,7 +8,6 @@ export async function request<T>(path: string, options: { method?: string; body?
     signal: AbortSignal.timeout(30_000),
   }).catch(() => { throw new Error('Connexion impossible. Vérifie ton réseau.') })
   if (!response.ok) {
-    if (response.status === 401 && path !== 'session') window.dispatchEvent(new Event('cinematch:session-expired'))
     const error = await response.json().catch(() => null)
     throw new Error(error?.message ?? 'La demande a échoué.')
   }

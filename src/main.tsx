@@ -5,8 +5,7 @@ import '@fontsource/manrope/400.css'
 import '@fontsource/manrope/600.css'
 import '@fontsource/manrope/800.css'
 import './style.css'
-import { CatalogAccess } from './access'
-import { loadState, request, resetConversation, resetProfile, setVerdict, talk, updateSettings, type ServerState } from './api'
+import { loadState, resetConversation, resetProfile, setVerdict, talk, updateSettings, type ServerState } from './api'
 import { Chat } from './chat'
 import { providers, verdicts, verdictOf, type ConversationView, type FilmEntry, type Mode, type Profile, type Provider } from './types'
 import { Composer, EmptyState, FilmSheetDialog, Logo, Poster, type Rate } from './ui'
@@ -235,11 +234,10 @@ function Tastes({ profile, usage, onCalibrate, onSettings, onReset }: {
     <h2>Données</h2>
     <p className="muted small">Ton profil est enregistré sur ton site Netlify et partagé entre ton Mac et ton iPhone.</p>
     <div className="chips">
-      <button className="chip" onClick={() => { void request('session', { method: 'DELETE' }).then(() => window.dispatchEvent(new Event('cinematch:session-expired'))) }}>Se déconnecter</button>
       <button className="chip danger" onClick={() => { if (window.confirm('Effacer tout ton profil et tes conversations ?')) void onReset() }}><Trash2 size={16} aria-hidden="true" /> Tout effacer</button>
     </div>
     <p className="fine">Données cinéma : <a href="https://www.themoviedb.org/">TMDB</a>. Disponibilités : <a href="https://www.justwatch.com/fr">JustWatch</a>. Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB. Conversation : Claude, d’Anthropic.</p>
   </section>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><CatalogAccess><App /></CatalogAccess></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

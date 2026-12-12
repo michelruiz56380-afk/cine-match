@@ -9,7 +9,7 @@ Conseiller cinéma personnel. Claude apprend les goûts de Michel par des série
 - `server/tmdb.ts` : accès TMDB v3 (jeton en lecture, côté serveur uniquement).
 - `server/store.ts` : profil et conversations dans Netlify Blobs, donc partagés entre Mac et iPhone.
 - `server/seed.ts` : liste de films de départ du cahier des charges, importée au premier lancement.
-- `netlify/functions/api.ts` : une seule fonction pour `/api/*`, protégée par mot de passe (cookie signé, 30 jours).
+- `netlify/functions/api.ts` : une seule fonction pour `/api/*`, sans connexion. Les écritures doivent venir des pages de l’app (en-tête Origin), le débit est limité par adresse IP, et le plafond mensuel d’IA coupe l’agent quand il est atteint.
 
 Les fonctions Netlify synchrones s’arrêtent vers 10 s. L’agent avance donc par étapes de 8,5 s au maximum, et le navigateur relance tant que le tour n’est pas fini.
 
@@ -18,7 +18,6 @@ Les fonctions Netlify synchrones s’arrêtent vers 10 s. L’agent avance donc 
 | Variable | Rôle |
 | --- | --- |
 | `TMDB_ACCESS_TOKEN` | Jeton d’accès en lecture TMDB (API v4 Read Access Token) |
-| `CINEMATCH_ACCESS_SECRET` | Mot de passe de l’app, au moins 24 caractères |
 | `ANTHROPIC_API_KEY` | Clé API créée sur console.anthropic.com (facturée à part de l’abonnement Claude) |
 | `ANTHROPIC_MODEL` | Facultatif, `claude-sonnet-5-5` par défaut |
 | `CINEMATCH_MONTHLY_BUDGET` | Facultatif, plafond mensuel estimé en dollars (5 par défaut) |
@@ -34,9 +33,11 @@ npm run build
 npm run dev   # lit TMDB_ACCESS_TOKEN et ANTHROPIC_API_KEY depuis un fichier .env local (ignoré par Git)
 ```
 
-En local, le profil est gardé en mémoire et la connexion n’est pas demandée.
+En local, le profil est gardé en mémoire.
 
 ## Limites connues
+
+- Pas de mot de passe : toute personne qui connaît l’adresse du site peut ouvrir, modifier ou effacer le profil et consommer le budget d’IA jusqu’au plafond. Garder l’adresse privée.
 
 - TMDB indique une disponibilité déclarée en France, datée. Elle ne garantit pas l’accès à un forfait précis.
 - L’audio français n’est jamais confirmé automatiquement : « à vérifier » par défaut, confirmable film par film.

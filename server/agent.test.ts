@@ -187,17 +187,17 @@ describe('profil', () => {
     const store = memoryStore()
     await saveProfile(store, { ...emptyProfile(), seeded: true })
     const post = (path: string, body: unknown) => handle(new Request('https://x.test/api/' + path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    }), { store, requireAuth: false })
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://x.test' }, body: JSON.stringify(body),
+    }), { store })
     expect((await post('films', { id: 949, title: 'Heat', year: 1995, verdict: 'want' })).status).toBe(200)
     expect((await post('films', { id: 949, verdict: 'nimporte' })).status).toBe(400)
-    const state = await (await handle(new Request('https://x.test/api/state'), { store, requireAuth: false })).json()
+    const state = await (await handle(new Request('https://x.test/api/state'), { store })).json()
     expect(state.profile.films[949]).toMatchObject({ intent: 'want', watched: 'no' })
   })
 })
 
 describe('film sheet', () => {
-  const get = (store: KeyValue, path: string) => handle(new Request('https://x.test/api/' + path), { store, requireAuth: false })
+  const get = (store: KeyValue, path: string) => handle(new Request('https://x.test/api/' + path), { store })
 
   it('returns the details and where to watch the film in France', async () => {
     const store = memoryStore()

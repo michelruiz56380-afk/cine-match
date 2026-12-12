@@ -151,9 +151,6 @@ textarea { resize: vertical; line-height: 1.5; }
 .switch input { width: 22px; height: 22px; accent-color: var(--gold); flex: none; }
 
 /* Access */
-.access { min-height: 100dvh; justify-content: center; max-width: 24rem; gap: 1.25rem; }
-.access form { display: flex; flex-direction: column; gap: .8rem; }
-.access input[type="password"] { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: .75rem; min-height: 48px; }
 
 /* Tabs */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); background: rgba(16, 17, 20, .92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); z-index: 10; }

@@ -29,12 +29,12 @@ export default defineConfig(({ mode }) => {
             res.writeHead(413).end()
             return
           }
-          const request = new Request('http://localhost/api' + req.url, {
+          const request = new Request('http://' + (req.headers.host ?? 'localhost') + '/api' + req.url, {
             method: req.method,
-            headers: { 'Content-Type': req.headers['content-type'] ?? '' },
+            headers: { 'Content-Type': req.headers['content-type'] ?? '', Origin: req.headers.origin ?? '' },
             body: req.method === 'POST' ? Buffer.concat(chunks).toString('utf8') : undefined,
           })
-          const response = await handle(request, { store, client: defaultClient(), requireAuth: false })
+          const response = await handle(request, { store, client: defaultClient() })
           res.writeHead(response.status, Object.fromEntries(response.headers))
           res.end(await response.text())
         })
