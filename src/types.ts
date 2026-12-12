@@ -48,6 +48,9 @@ export type Movie = {
   reason?: string
 }
 
+/** Full film sheet opened from a list: TMDB details plus every way to watch it in France. */
+export type FilmSheet = Movie & { otherSubscriptions: string[]; rentOrBuy: string[]; link?: string }
+
 export type Mode = 'taste' | 'tonight'
 
 export type ChatItem =

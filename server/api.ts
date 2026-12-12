@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { providers, verdicts, type ConversationView, type Mode, type Profile, type Provider } from '../src/types.ts'
+import { providers, verdicts, type ConversationView, type FilmSheet, type Mode, type Profile, type Provider } from '../src/types.ts'
 import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
-import { AppError, providerIds } from './tmdb.ts'
+import { AppError, details, offersFor, providerIds, providerNames, toMovie } from './tmdb.ts'
 import { loadConversation, loadProfile, monthUsage, saveConversation, saveProfile, type Conversation, type KeyValue } from './store.ts'
 import { addUserMessage, advance, agentConfigured, applyVerdict, costOf, monthlyCap, newConversation, type Client } from './agent.ts'
 import { seedProfile } from './seed.ts'
@@ -96,6 +96,14 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
         profile, conversations: { taste: view(taste), tonight: view(tonight) }, agent: agentConfigured(),
         catalog: !!process.env.TMDB_ACCESS_TOKEN, usage: { spent: Math.round(costOf(usage) * 100) / 100, cap: monthlyCap() }, missing,
       })
+    }
+
+    const sheet = route.match(/^film\/(\d{1,9})$/)
+    if (sheet && request.method === 'GET') {
+      const [profile, movie, names] = await Promise.all([loadProfile(store), details(Number(sheet[1])), providerNames()])
+      const { platforms, ...offers } = offersFor(movie, names, profile.providers)
+      const film: FilmSheet = { ...toMovie(movie, platforms, true), ...offers }
+      return json(film)
     }
 
     if (request.method !== 'POST') return json({ message: 'Route introuvable.' }, 404)

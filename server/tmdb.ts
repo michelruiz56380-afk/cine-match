@@ -20,7 +20,7 @@ export type TmdbMovie = {
   genres?: { id: number; name: string }[]
   credits?: { cast?: { name: string }[]; crew?: { name: string; job: string }[] }
   keywords?: { keywords?: { id: number; name: string }[] }
-  'watch/providers'?: { results?: { FR?: { flatrate?: WatchProvider[] } } }
+  'watch/providers'?: { results?: { FR?: { link?: string; flatrate?: WatchProvider[]; rent?: WatchProvider[]; buy?: WatchProvider[] } } }
 }
 
 /** TMDB names of the subscription offers (flatrate) accepted for each platform. */
@@ -82,6 +82,28 @@ export async function providerIds(): Promise<Map<number, Provider>> {
     if (platform) map.set(offer.provider_id, platform)
   }
   return map
+}
+
+/** Names of every streaming offer TMDB knows in France, with Michel's platforms under their short name. */
+export async function providerNames(): Promise<Map<number, string>> {
+  const data = await tmdb<{ results: WatchProvider[] }>('/watch/providers/movie', { watch_region: 'FR' })
+  return new Map(data.results.map(offer => [offer.provider_id,
+    providers.find(name => offerNames[name].includes(offer.provider_name)) ?? offer.provider_name]))
+}
+
+/** Where a film can be watched in France: included on Michel's platforms, in other subscriptions, or for rent or purchase. */
+export function offersFor(movie: TmdbMovie, names: Map<number, string>, wanted: Provider[]) {
+  const FR = movie['watch/providers']?.results?.FR
+  const named = (offers: WatchProvider[] = []) =>
+    [...new Set(offers.map(offer => names.get(offer.provider_id) || offer.provider_name).filter(Boolean))]
+  const flatrate = named(FR?.flatrate)
+  const bought = new Set([...named(FR?.rent), ...named(FR?.buy)])
+  return {
+    platforms: flatrate.filter((name): name is Provider => wanted.includes(name as Provider)),
+    otherSubscriptions: flatrate.filter(name => !wanted.includes(name as Provider)).slice(0, 6),
+    rentOrBuy: [...bought].slice(0, 6),
+    link: FR?.link?.startsWith('https://www.themoviedb.org/') ? FR.link : undefined,
+  }
 }
 
 export async function details(id: number, fresh = false) {

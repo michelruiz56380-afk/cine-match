@@ -9,7 +9,7 @@ import { CatalogAccess } from './access'
 import { loadState, request, resetConversation, resetProfile, setVerdict, talk, updateSettings, type ServerState } from './api'
 import { Chat } from './chat'
 import { providers, verdicts, verdictOf, type ConversationView, type FilmEntry, type Mode, type Profile, type Provider } from './types'
-import { Composer, EmptyState, Logo, Poster, type Rate } from './ui'
+import { Composer, EmptyState, FilmSheetDialog, Logo, Poster, type Rate } from './ui'
 
 const tabs = [
   { title: 'Ce soir', icon: House },
@@ -25,6 +25,8 @@ function App() {
   const [calibrating, setCalibrating] = useState(false)
   const [busy, setBusy] = useState<Mode | null>(null)
   const [error, setError] = useState('')
+  const [opened, setOpened] = useState<FilmEntry | null>(null)
+  const closeSheet = useCallback(() => setOpened(null), [])
 
   const refresh = useCallback(() => loadState().then(setState).catch(failure => setError(failure.message)), [])
   useEffect(() => { void refresh() }, [refresh])
@@ -137,11 +139,11 @@ function App() {
 
       {tab === 1 && <section>
         <h1>À voir</h1>
-        {queue.length ? <ul className="list">{queue.map(film => <FilmRow key={film.id} film={film} onRate={rate} actions={[['vu', 'Vu'], [null, 'Retirer']]} />)}</ul>
+        {queue.length ? <ul className="list">{queue.map(film => <FilmRow key={film.id} film={film} onRate={rate} onOpen={setOpened} actions={[['vu', 'Vu'], [null, 'Retirer']]} />)}</ul>
           : <EmptyState icon={Bookmark} title="Ta liste est vide"><p>Marque « À voir » ou « Pas vu, envie » sur une fiche pour la retrouver ici.</p></EmptyState>}
       </section>}
 
-      {tab === 2 && <Seen films={seen} onRate={rate} />}
+      {tab === 2 && <Seen films={seen} onRate={rate} onOpen={setOpened} />}
 
       {tab === 3 && <Tastes profile={profile} usage={state.usage} onCalibrate={() => setCalibrating(true)} onSettings={settings}
         onReset={async () => { await resetProfile(); await refresh() }} />}
@@ -150,19 +152,22 @@ function App() {
       <button key={title} aria-current={tab === index ? 'page' : undefined} onClick={() => setTab(index)}>
         <Icon size={22} aria-hidden="true" /><span>{title}</span>
       </button>)}</nav>
+    {opened && <FilmSheetDialog film={profile.films[opened.id] ?? opened} profile={profile} onRate={rate} onAudio={audio} onClose={closeSheet} />}
   </>
 }
 
-function FilmRow({ film, onRate, actions }: { film: FilmEntry; onRate: Rate; actions: [Parameters<Rate>[1], string][] }) {
+function FilmRow({ film, onRate, onOpen, actions }: { film: FilmEntry; onRate: Rate; onOpen: (film: FilmEntry) => void; actions: [Parameters<Rate>[1], string][] }) {
   return <li className="film-row">
-    <Poster src={film.poster} title={film.title} />
-    <div><h3>{film.title}</h3><p className="meta">{film.year || ''}</p></div>
+    <button className="film-open" onClick={() => onOpen(film)} aria-label={'Ouvrir la fiche de ' + film.title}>
+      <Poster src={film.poster} title={film.title} />
+      <div><h3>{film.title}</h3><p className="meta">{film.year || ''}<span className="hint"> · Voir la fiche</span></p></div>
+    </button>
     <div className="row-actions">{actions.map(([verdict, label]) =>
       <button key={label} className="chip small" onClick={() => onRate(film, verdict)}>{label}</button>)}</div>
   </li>
 }
 
-function Seen({ films, onRate }: { films: FilmEntry[]; onRate: Rate }) {
+function Seen({ films, onRate, onOpen }: { films: FilmEntry[]; onRate: Rate; onOpen: (film: FilmEntry) => void }) {
   const [search, setSearch] = useState('')
   const shown = films.filter(film => film.title.toLocaleLowerCase('fr').includes(search.toLocaleLowerCase('fr').trim()))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -171,8 +176,10 @@ function Seen({ films, onRate }: { films: FilmEntry[]; onRate: Rate }) {
     <input className="search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher un film vu" aria-label="Rechercher un film vu" />
     {!films.length && <EmptyState icon={History} title="Aucun film vu pour l’instant" />}
     <ul className="grid">{shown.map(film => <li key={film.id} className="grid-item">
-      <Poster src={film.poster} title={film.title} />
-      <h3>{film.title}</h3>
+      <button className="film-open stacked" onClick={() => onOpen(film)} aria-label={'Ouvrir la fiche de ' + film.title}>
+        <Poster src={film.poster} title={film.title} />
+        <h3>{film.title}</h3>
+      </button>
       <select aria-label={'Avis sur ' + film.title} value={verdictOf(film)}
         onChange={event => onRate(film, event.target.value === 'remove' ? null : event.target.value as Parameters<Rate>[1])}>
         {verdicts.filter(verdict => ['adore', 'aime', 'bof', 'pas_aime', 'vu'].includes(verdict.key)).map(verdict =>

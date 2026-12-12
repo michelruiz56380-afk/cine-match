@@ -195,3 +195,26 @@ describe('profil', () => {
     expect(state.profile.films[949]).toMatchObject({ intent: 'want', watched: 'no' })
   })
 })
+
+describe('film sheet', () => {
+  const get = (store: KeyValue, path: string) => handle(new Request('https://x.test/api/' + path), { store, requireAuth: false })
+
+  it('returns the details and where to watch the film in France', async () => {
+    const store = memoryStore()
+    const heat = await (await get(store, 'film/949')).json()
+    expect(heat).toMatchObject({ id: 949, title: 'Heat', synopsis: 'Synopsis Heat', director: 'Réalisatrice', platforms: ['Netflix'], otherSubscriptions: [], rentOrBuy: [] })
+    expect(heat.checkedAt).toBeTruthy()
+
+    const dogs = await (await get(store, 'film/500')).json()
+    expect(dogs).toMatchObject({ platforms: [], otherSubscriptions: [], rentOrBuy: ['Amazon Video'] })
+  })
+
+  it('lists a platform Michel does not subscribe to as another subscription', async () => {
+    const store = memoryStore()
+    const profile = await loadProfile(store)
+    profile.providers = ['Netflix']
+    await saveProfile(store, profile)
+    const film = await (await get(store, 'film/769')).json()
+    expect(film).toMatchObject({ platforms: [], otherSubscriptions: ['Prime Video'] })
+  })
+})
