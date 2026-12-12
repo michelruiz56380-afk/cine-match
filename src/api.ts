@@ -1,4 +1,4 @@
-import type { AppState, ConversationView, Mode, Profile, VerdictKey } from './types'
+import type { AppState, ConversationView, FilmSheet, Mode, Profile, VerdictKey } from './types'
 
 export async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   const response = await fetch('/api/' + path, {
@@ -21,6 +21,8 @@ export const loadState = () => request<ServerState>('state')
 
 export const setVerdict = (film: { id: number; title: string; year: number; poster?: string }, verdict: VerdictKey | null) =>
   request<{ profile: Profile }>('films', { body: { ...film, verdict } })
+
+export const loadFilm = (id: number) => request<FilmSheet>('film/' + id)
 
 export const updateSettings = (patch: Record<string, unknown>) => request<{ profile: Profile }>('settings', { body: patch })
 

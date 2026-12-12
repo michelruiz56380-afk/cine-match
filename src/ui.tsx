@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { Bookmark, Check, Clapperboard, Clock, Film, Mic, Send, Square, Volume2 } from 'lucide-react'
-import { rateVerdicts, verdictOf, verdicts, type FilmEntry, type Movie, type Profile, type Provider, type VerdictKey } from './types'
+import { useEffect, useState } from 'react'
+import { Bookmark, Check, Clapperboard, Clock, ExternalLink, Film, Mic, Send, Square, Volume2, X } from 'lucide-react'
+import { loadFilm } from './api'
+import { rateVerdicts, verdictOf, verdicts, type FilmEntry, type FilmSheet, type Movie, type Profile, type Provider, type VerdictKey } from './types'
 import { speechRecognition } from './voice'
 
 export function Logo() {
@@ -48,8 +49,9 @@ export function RateCard({ movie, profile, onRate }: { movie: Movie; profile: Pr
 }
 
 /** Large card for tonight's proposals. */
-export function PickCard({ movie, profile, rank, onRate, onAudio }: {
-  movie: Movie; profile: Profile; rank: number; onRate: Rate; onAudio: (id: number, platform: Provider, confirmed: boolean) => void
+export function PickCard({ movie, profile, rank, onRate, onAudio, openSynopsis = false }: {
+  movie: Movie | FilmSheet; profile: Profile; rank: number; onRate: Rate; onAudio: (id: number, platform: Provider, confirmed: boolean) => void
+  openSynopsis?: boolean
 }) {
   const current = verdictOf(profile.films[movie.id])
   const film = { id: movie.id, title: movie.title, year: movie.year, poster: movie.poster }
@@ -69,7 +71,7 @@ export function PickCard({ movie, profile, rank, onRate, onAudio }: {
       </div>
     </div>
     {movie.reason && <p className="reason">{movie.reason}</p>}
-    {movie.synopsis && <details><summary>Synopsis</summary><p className="synopsis">{movie.synopsis}</p></details>}
+    {movie.synopsis && <details open={openSynopsis}><summary>Synopsis</summary><p className="synopsis">{movie.synopsis}</p></details>}
     <div className="platforms">
       {movie.platforms.map(platform => {
         const confirmed = profile.audio[movie.id]?.includes(platform) ?? false
@@ -80,7 +82,16 @@ export function PickCard({ movie, profile, rank, onRate, onAudio }: {
           </button>
         </div>
       })}
-      {movie.checkedAt && <p className="fine">Inclus dans l’abonnement en France · vérifié le {new Date(movie.checkedAt).toLocaleDateString('fr-FR')} · TMDB / JustWatch</p>}
+      {'otherSubscriptions' in movie && <>
+        {!movie.platforms.length && <p className="meta">Pas inclus dans tes abonnements en France pour le moment.</p>}
+        {!!movie.otherSubscriptions.length && <p className="meta">Aussi inclus dans · {movie.otherSubscriptions.join(', ')}</p>}
+        {!!movie.rentOrBuy.length && <p className="meta">En location ou à l’achat · {movie.rentOrBuy.join(', ')}</p>}
+        {!movie.platforms.length && !movie.otherSubscriptions.length && !movie.rentOrBuy.length &&
+          <p className="meta">Aucune offre de streaming connue en France.</p>}
+        {movie.link && <a className="link" href={movie.link} target="_blank" rel="noreferrer">
+          <ExternalLink size={14} aria-hidden="true" /> Toutes les offres (TMDB / JustWatch)</a>}
+      </>}
+      {movie.checkedAt && <p className="fine">{movie.platforms.length ? 'Inclus dans l’abonnement en France · ' : 'Offres en France '}vérifié le {new Date(movie.checkedAt).toLocaleDateString('fr-FR')} · TMDB / JustWatch</p>}
     </div>
     <div className="chips">
       {actions.map(action => <button key={action.key} className="chip" aria-pressed={current === action.key}
@@ -89,6 +100,39 @@ export function PickCard({ movie, profile, rank, onRate, onAudio }: {
     {current === 'vu' && <div className="chips">{verdicts.slice(0, 4).map(verdict =>
       <button key={verdict.key} className="chip small" onClick={() => onRate(film, verdict.key)}>{verdict.label}</button>)}</div>}
   </article>
+}
+
+/** Film sheet opened from a list (À voir, Films vus): details and where to watch it in France, fetched fresh from TMDB. */
+export function FilmSheetDialog({ film, profile, onRate, onAudio, onClose }: {
+  film: FilmEntry; profile: Profile; onRate: Rate; onAudio: (id: number, platform: Provider, confirmed: boolean) => void; onClose: () => void
+}) {
+  const [sheet, setSheet] = useState<FilmSheet | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    setSheet(null)
+    setError('')
+    loadFilm(film.id).then(value => { if (live) setSheet(value) }, (failure: Error) => { if (live) setError(failure.message) })
+    return () => { live = false }
+  }, [film.id])
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', close)
+    document.body.classList.add('sheet-open')
+    return () => { window.removeEventListener('keydown', close); document.body.classList.remove('sheet-open') }
+  }, [onClose])
+  // Keep the platforms Michel subscribes to in sync with his settings without refetching.
+  const shown = sheet && { ...sheet, platforms: [...new Set([...sheet.platforms, ...sheet.otherSubscriptions])]
+    .filter((name): name is Provider => profile.providers.includes(name as Provider)),
+  otherSubscriptions: [...new Set([...sheet.platforms, ...sheet.otherSubscriptions])].filter(name => !profile.providers.includes(name as Provider)) }
+  return <div className="sheet-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={'Fiche de ' + film.title}>
+      <button className="icon-button ghost sheet-close" onClick={onClose} aria-label="Fermer la fiche"><X size={20} /></button>
+      {shown ? <PickCard movie={shown} profile={profile} rank={-1} onRate={onRate} onAudio={onAudio} openSynopsis />
+        : error ? <p className="error" role="alert">{error}</p>
+        : <p className="muted" role="status">Chargement de la fiche de {film.title}…</p>}
+    </div>
+  </div>
 }
 
 export function MicButton({ disabled, onText, onInterim }: { disabled?: boolean; onText: (text: string) => void; onInterim: (text: string) => void }) {

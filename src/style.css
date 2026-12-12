@@ -115,8 +115,22 @@ details .synopsis { margin-top: .4rem; }
 
 /* Lists */
 .list { list-style: none; padding: 0; margin: 1rem 0 0; display: flex; flex-direction: column; gap: .6rem; }
-.film-row { display: grid; grid-template-columns: 56px 1fr auto; gap: .8rem; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .6rem; }
+.film-row { display: grid; grid-template-columns: 1fr auto; gap: .8rem; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .6rem; }
 .row-actions { display: flex; gap: .4rem; }
+.film-open { display: grid; grid-template-columns: 56px 1fr; gap: .8rem; align-items: center; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; min-height: 44px; }
+.film-open.stacked { display: flex; flex-direction: column; align-items: stretch; gap: .4rem; }
+.film-open:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.film-open .hint { color: var(--gold); }
+
+/* Film sheet */
+body.sheet-open { overflow: hidden; }
+.sheet-backdrop { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; }
+.sheet { position: relative; width: 100%; max-width: 640px; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); border: 1px solid var(--border); border-bottom: 0; border-radius: 22px 22px 0 0; padding: 3.25rem 1rem calc(1rem + env(safe-area-inset-bottom)); }
+.sheet .pick-card { border-color: var(--border); }
+.sheet > .muted, .sheet > .error { padding: 1rem 0 2rem; }
+.sheet-close { position: absolute; top: .6rem; right: .6rem; }
+.sheet .link { display: inline-flex; align-items: center; gap: .35rem; }
+@media (min-width: 700px) { .sheet-backdrop { align-items: center; } .sheet { border-radius: 22px; border-bottom: 1px solid var(--border); } }
 .grid { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem; }
 .grid-item { display: flex; flex-direction: column; gap: .4rem; }
 .grid-item h3 { font-size: .9rem; }
