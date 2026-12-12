@@ -1,6 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { providers, verdicts, type ConversationView, type FilmSheet, type Mode, type Profile, type Provider } from '../src/types.ts'
-import { clearSessionCookie, secureEquals, sessionCookie, validSession } from './session.ts'
 import { AppError, details, offersFor, providerIds, providerNames, toMovie } from './tmdb.ts'
 import { loadConversation, loadProfile, monthUsage, saveConversation, saveProfile, type Conversation, type KeyValue } from './store.ts'
 import { addUserMessage, advance, agentConfigured, applyVerdict, costOf, monthlyCap, newConversation, type Client } from './agent.ts'
@@ -41,44 +40,26 @@ function list(value: unknown) {
 
 let allowance = { start: 0, count: 0 }
 
-export type Deps = { store: KeyValue; client?: Client; requireAuth?: boolean }
+export type Deps = { store: KeyValue; client?: Client }
 
 export async function handle(request: Request, deps: Deps): Promise<Response> {
-  const { store, requireAuth = true } = deps
+  const { store } = deps
   const url = new URL(request.url)
   const route = url.pathname.replace(/^\/api\//, '')
   try {
     if (route === 'health' && request.method === 'GET') {
-      // Says which server variables are present (never their values), to diagnose a deployment before signing in.
-      const secret = process.env.CINEMATCH_ACCESS_SECRET ?? ''
+      // Says which server variables are present (never their values), to diagnose a deployment.
       // A real but cheap TMDB call proves that the token is accepted.
       const catalog = process.env.TMDB_ACCESS_TOKEN
         ? await providerIds().then(map => map.size ? 'ok' : 'aucune plateforme trouvée', (error: Error) => error.message) : 'absent'
       return json({
         catalog,
         tmdb: !!process.env.TMDB_ACCESS_TOKEN, anthropic: agentConfigured(),
-        password: secret.length >= 24 ? 'ok' : secret ? 'trop court' : 'absent',
       })
     }
-    if (requireAuth) {
-      const secret = process.env.CINEMATCH_ACCESS_SECRET
-      if (!secret || secret.length < 24) throw new AppError(503, 'Le mot de passe d’accès (CINEMATCH_ACCESS_SECRET) doit être configuré sur Netlify.')
-      const authenticated = validSession(request, secret)
-      if (route === 'session') {
-        if (request.method === 'GET') return json({ authenticated })
-        if (request.headers.get('origin') !== url.origin) throw new AppError(403, 'Origine de connexion invalide.')
-        if (request.method === 'DELETE') return json({ authenticated: false }, 200, { 'Set-Cookie': clearSessionCookie() })
-        if (request.method !== 'POST') return json({ message: 'Méthode indisponible.' }, 405)
-        const input = await body(request, 2000)
-        if (typeof input.password !== 'string' || typeof input.remember !== 'boolean') throw new AppError(400, 'Demande de connexion invalide.')
-        if (!secureEquals(input.password, secret)) throw new AppError(401, 'Mot de passe incorrect.')
-        return json({ authenticated: true }, 200, { 'Set-Cookie': sessionCookie(secret, input.remember) })
-      }
-      if (!authenticated) return json({ message: 'Connecte-toi pour continuer.' }, 401)
-      if (request.method !== 'GET' && request.headers.get('origin') !== url.origin) throw new AppError(403, 'Origine invalide.')
-    } else if (route === 'session') {
-      return json({ authenticated: true })
-    }
+    // No sign-in: the app has a single profile. Writes must still come from the app's own pages,
+    // so another website open in the same browser cannot change the profile or spend the AI budget.
+    if (request.method !== 'GET' && request.headers.get('origin') !== url.origin) throw new AppError(403, 'Origine invalide.')
 
     const now = Date.now()
     if (now - allowance.start >= 60_000) allowance = { start: now, count: 0 }
